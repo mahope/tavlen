@@ -1,50 +1,60 @@
-# Ship by Mornings værktøjsskabelon, klasse B
+# Tavlen
 
-Klasse B er et værktøj med en lille backend: en Cloudflare Worker med en Durable Object-klasse til realtidsrum over WebSocket, så flere kan arbejde i det samme på én gang. Frontenden er den samme som i klasse A (Vite, React 19, TypeScript strict og Tailwind v4) og bliver serveret som Workers static assets. Kontrakten står i fabrikkens `docs/klasse-b.md`.
+En uendelig whiteboard i browseren med sedler, pile, rammer, frihåndstegning og zoom. Opret en tavle, del linket, og alle med linket arbejder i samme tavle på samme tid. Ingen konti, ingen cookies, ingen analytics.
 
-I fabrikken er denne mappe et overlay: F0 kopierer `skabelon/` og lægger `skabelon-b/` ovenpå, når opgaven er klasse B og `nat.yaml` har `klasse_b.aktiv: true`. Nattens repo har derfor både rammen fra klasse A og filerne herfra.
+English: see [README.en.md](README.en.md).
 
-## Hvad builderne må ændre
+## Funktioner
 
-- `src/tool/**`: selve værktøjet. Eksporten `Tool` skal blive. `useRum()` fra `src/shipbymorning/rum.ts` giver rummets elementer, status, antal forbundne, andres markører og deling.
-- `worker/app.ts`: hvilke elementer et rum må indeholde (`validerElement`). Tjek hvert felt: type, længde og interval, og afvis ukendte felter.
-- Egne tests i `src/**/*.test.ts`, `worker/**/*.test.ts` og `tests/unit/**`.
+- Sedler med tekst: opret, flyt (mus eller finger), ret (dobbeltklik) og slet.
+- Pile mellem sedler, som følger med, når en seddel flyttes.
+- Rammer med overskrift, der samler sedler i en gruppe.
+- Frihåndstegning med pen i flere farver og tykkelser.
+- Panorér og zoom (10 %–400 %) med mus, touchpad og to fingre.
+- Realtid: ændringer vises hos de andre inden for et sekund; markører med farve pr. deltager og antal deltagere.
+- Virker lokalt uden forbindelse; status viser tydeligt, om tavlen er forbundet.
+- Eksport af hele tavlen som PNG og PDF.
+- Fortryd/gentag (Ctrl+Z / Ctrl+Shift+Z) for egne ændringer.
+- Tastaturgenveje: `V` vælg, `N` seddel, `A` pil, `F` ramme, `P` pen, `+`/`-` zoom, `0` 100 %, `Delete` slet, `Esc` fravælg.
 
-Rammen ændres ikke: alt fra klasse A-skabelonen plus `worker/index.ts`, `worker/ramme/**`, `wrangler.jsonc`, `src/shipbymorning/rum.ts` og `scripts/worker-test.mjs`. Patch-tjekket afviser ændringer, og worker-gaten dumper, hvis grænserne er løsnet.
+## Sådan deler du
 
-## Rammen i Workeren
+Tryk "Del tavle". Der oprettes et rum med et tilfældigt id (64 hex-tegn), og linket har formen `/#rum=<id>`. Id'et står i URL'ens fragment, så det ikke sendes som Referer. Alle, der har linket, kan se og redigere tavlen. Et rum slettes automatisk efter 30 dage uden aktivitet.
 
-- `POST /api/rum` laver et nyt rum. Id'et kommer fra `newUniqueId()` (64 hex-tegn) og kan ikke gættes; et id, Workeren ikke selv har lavet, afvises.
-- `GET /api/rum/<id>/ws` åbner en WebSocket til rummet (kun fra samme vært). Alt andet går til de statiske filer.
-- Durable Object-klassen `Rum` bruger WebSocket Hibernation API og SQLite-backed storage, så den virker på Cloudflares gratisplan.
-- Grænser (`worker/ramme/graenser.ts`): højst 64 KiB pr. besked, 20 forbindelser pr. rum, 60 beskeder i sekundet pr. forbindelse, 5.000 elementer og 8 MiB pr. rum. Data slettes af en alarm efter 30 dage uden beskeder.
-- Ingen login, ingen cookies, ingen analytics, ingen persondata og ingen udgående `fetch` fra Workeren. Delt indhold vises med React som tekst, aldrig som rå HTML.
+## Kom i gang
 
-## Local-first
-
-Værktøjet skal virke uden forbindelse: uden rum (eller hvis Workeren ikke svarer) ligger alt i browseren. Når man trykker "Del med andre", oprettes et rum, det lokale indhold følger med, og linket (`/#rum=<id>`) kan sendes videre. Id'et står i URL'ens fragment, så det ikke sendes i en Referer. Gatens e2e-tests kører mod statisk `dist/` uden Worker; realtid testes i Vitest på de rene funktioner og af worker-gaten mod `wrangler dev`. Ændringer til rummet går gennem rammens udbakke (`worker/ramme/udbakke.ts`): én besked pr. element, droslet under rummets rate limit, og ændringer lavet uden forbindelse flettes ind, når forbindelsen kommer igen.
-
-## Kommandoer
+Kræver Node 24 eller nyere og pnpm.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev            # kun frontenden (Vite)
-pnpm dev:worker     # build og wrangler dev: frontend og Worker sammen
-pnpm build          # typecheck af frontend og Worker, og build til dist/
-pnpm test           # Vitest
-pnpm e2e            # Playwright mod vite preview (uden Worker)
-pnpm e2e:worker     # Playwright med to browsere mod wrangler dev (specs i e2e-worker/, ikke tests/)
-pnpm worker:dryrun  # wrangler deploy --dry-run, bundtet i .shipbymorning/worker/
-pnpm test:worker    # build og to WebSocket-klienter mod wrangler dev (samme test som worker-gaten)
+pnpm dev            # kun frontenden (lokal tavle)
+pnpm dev:worker     # frontend og Worker sammen (realtid) via wrangler dev
+pnpm build          # typecheck og build til dist/
+pnpm test           # Vitest (enhed og accept)
+pnpm e2e            # Playwright mod vite preview
+pnpm e2e:worker     # Playwright med to browsere mod wrangler dev
+pnpm test:worker    # WebSocket-test mod wrangler dev
 ```
 
-Ingen af kommandoerne kræver en Cloudflare-konto. Udgivelsen laver orchestratoren med sin egen Wrangler-konfiguration.
+Ingen kommandoer kræver en Cloudflare-konto.
 
-## Udvikling af selve skabelonen
+## Opbygning
 
-```sh
-skabelon-b/scripts/saml.sh /tmp/vaerktoej   # skabelon/ og skabelon-b/ samlet, som F0 gør
-skabelon-b/scripts/ci.sh                    # det, CI-jobbet skabelon-b kører
-```
+- `src/tool/`: værktøjet (React, TypeScript strict, Tailwind v4). `geometri.ts` er ren geometri, `eksport.ts` og `pdf.ts` laver PNG og PDF i browseren, `flags.ts` er feature-flag.
+- `src/shipbymorning/rum.ts`: `useRum()`, som al trafik til rummet går igennem.
+- `worker/`: Cloudflare Worker med Durable Object-klassen `Rum` (WebSocket Hibernation, SQLite-lager). `worker/app.ts` validerer elementer (seddel, pil, ramme, streg).
+- Grænser pr. rum: 64 KiB pr. besked, 20 forbindelser, 60 beskeder i sekundet pr. forbindelse, 5.000 elementer, 8 MiB.
 
-Afhængighederne ud over klasse A er `wrangler` og `@cloudflare/workers-types` (devDependencies). Lockfilen her er den samlede skabelons; ret den ved at samle, køre `pnpm install` og kopiere `pnpm-lock.yaml` tilbage.
+## Privatliv og sikkerhed
+
+Ingen konti, login eller cookies. Ingen persondata; deltagere har ingen navne, kun en farve. Ingen upload af filer. Workeren laver ingen udgående netværkskald, og frontenden henter ingen eksterne ressourcer (kun systemfonte). Brugerindhold vises altid som tekst, aldrig som HTML.
+
+Misbrug kan meldes til misbrug@shipbymorning.app.
+
+## Ikke-mål
+
+Versionshistorik, kommentarer, skabeloner og integrationer med andre værktøjer.
+
+## Licens
+
+Apache-2.0, se [LICENSE](LICENSE).
