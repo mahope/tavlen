@@ -813,6 +813,8 @@ export function Tool() {
         onPointerMove={paaFlyt}
         onPointerUp={(e) => paaOp(e)}
         onPointerCancel={(e) => paaOp(e, true)}
+        // Mistes pointer-capture (fx ved skift af vindue), afsluttes gestussen, så den ikke hænger.
+        onLostPointerCapture={(e) => paaOp(e, true)}
         onContextMenu={(e) => e.preventDefault()}
         className={`relative min-h-[400px] flex-1 touch-none select-none overflow-hidden rounded-lg border border-line ${cursor}`}
         style={{
@@ -824,6 +826,10 @@ export function Tool() {
       >
         <p id={`${uid}-hjaelp`} className="sr-only">
           {s.hjaelp}
+        </p>
+        {/* Én fælles hjælpetekst til alle sedler, så den ikke indgår i sedlernes eget tekstindhold. */}
+        <p id={`${uid}-seddelhjaelp`} className="sr-only">
+          {s.seddelHjaelp}
         </p>
         {/* Rammer bag alt andet. Kun titlen fanger klik, så man kan panorere inde i en ramme. */}
         <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={verdenStil}>
@@ -904,6 +910,7 @@ export function Tool() {
               valgt={valgt === id}
               redigerer={redigering?.id === id}
               s={s}
+              hjaelpId={`${uid}-seddelhjaelp`}
               onTekst={(tekst, h) => saet(id, { ...sd, tekst, h: Math.max(sd.h, Math.min(4_000, h)) })}
               onFaerdig={afslutRedigering}
               onVaelg={() => setValgt(id)}
@@ -925,8 +932,8 @@ export function Tool() {
             <svg
               key={cid}
               data-testid="markoer"
-              aria-label={s.markoer}
-              role="img"
+              // Antallet af deltagere læses op ved siden af; markørerne er kun visuelle.
+              aria-hidden="true"
               width="22"
               height="22"
               viewBox="0 0 22 22"
@@ -1055,9 +1062,9 @@ function SeddelVisning(props: {
   onVaelg: () => void;
   onRediger: () => void;
   onFlyt: (dx: number, dy: number) => void;
+  hjaelpId: string;
 }) {
-  const { id, sd, valgt, redigerer, s } = props;
-  const hjaelpId = useId();
+  const { id, sd, valgt, redigerer, s, hjaelpId } = props;
   return (
     <div
       data-testid="seddel"
@@ -1099,11 +1106,6 @@ function SeddelVisning(props: {
       className={`absolute flex flex-col rounded-sm shadow-[2px_3px_0_rgba(15,23,42,0.12)] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8] focus-visible:outline-solid ${valgt ? 'outline-2 outline-offset-2 outline-[#2563eb] outline-solid' : ''}`}
       style={{ left: sd.x, top: sd.y, width: sd.b, height: sd.h, backgroundColor: SEDDEL_FYLD[sd.farve], color: BLAEK }}
     >
-      {!redigerer && (
-        <span id={hjaelpId} className="sr-only">
-          {s.seddelHjaelp}
-        </span>
-      )}
       {redigerer ? (
         <textarea
           data-testid="seddel-tekst"
