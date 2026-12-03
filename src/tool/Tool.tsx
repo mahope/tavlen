@@ -231,14 +231,19 @@ export function Tool() {
   // ændringer sendes efter en afbrydelse), og må ikke slettes i mellemtiden.
   const haengendeRef = useRef(haengende);
   haengendeRef.current = haengende;
+  // Nøglen ændrer sig kun, når mængden af hængende pile ændrer sig, så timeren ikke startes
+  // forfra ved hver anden ændring i rummet (fx når nogen trækker en seddel).
+  const haengendeNoegle = [...haengende].sort().join(',');
   const rumStatus = rum.status;
   useEffect(() => {
-    if (haengende.length === 0 || rumStatus === 'forbinder') return;
+    // Kun når rummets tilstand er kendt: under forbindelse eller afbrydelse kan en pils ende
+    // være på vej og må ikke slettes for de andre.
+    if (haengendeNoegle === '' || rumStatus === 'forbinder' || rumStatus === 'afbrudt') return;
     const t = setTimeout(() => {
-      for (const id of haengendeRef.current) slet(id);
+      for (const id of haengendeRef.current) if (haengendeNoegle.split(',').includes(id)) slet(id);
     }, 3_000);
     return () => clearTimeout(t);
-  }, [haengende, slet, rumStatus]);
+  }, [haengendeNoegle, slet, rumStatus]);
 
   // --- Kamera ---------------------------------------------------------------------------
   const fladeMidte = useCallback((): Punkt => {
