@@ -1,0 +1,23 @@
+// Rammens Wrangler-konfiguration til udvikling og tests (wrangler dev, --dry-run).
+// Ved udgivelse skriver orchestratoren sin egen konfiguration med samme binding og
+// migration; ændringer her kommer ikke i produktion. Builderne ændrer ikke filen.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shipbymorning-vaerktoej",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "RUM", "class_name": "Rum" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Rum"] }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "send_metrics": false
+}
