@@ -46,6 +46,9 @@ export const tekster = {
     stregFarver: { sort: 'Sort', roed: 'Rød', blaa: 'Blå', groen: 'Grøn' } satisfies Record<StregFarve, string>,
     hjaelp: 'Klik med Seddel for at lave en seddel. Dobbeltklik for at rette. Træk med Pil fra en seddel til en anden.',
     markoer: 'En anden deltagers markør',
+    fuld: 'Ændringen blev ikke gemt: tavlen er fuld, eller elementet er for stort.',
+    seddelKnap: (tekst: string) => (tekst ? `Seddel: ${tekst}` : 'Tom seddel'),
+    seddelHjaelp: 'Enter for at rette, piletaster for at flytte, Delete for at slette.',
   },
   en: {
     tavle: 'Board',
@@ -90,6 +93,9 @@ export const tekster = {
     stregFarver: { sort: 'Black', roed: 'Red', blaa: 'Blue', groen: 'Green' } satisfies Record<StregFarve, string>,
     hjaelp: 'Click with Note to add a note. Double-click to edit. Drag with Arrow from one note to another.',
     markoer: "Another participant's pointer",
+    fuld: 'The change was not saved: the board is full or the element is too large.',
+    seddelKnap: (tekst: string) => (tekst ? `Note: ${tekst}` : 'Empty note'),
+    seddelHjaelp: 'Enter to edit, arrow keys to move, Delete to remove.',
   },
 };
 

@@ -19,6 +19,7 @@ import {
   type TavleElement,
   type Tykkelse,
 } from '../../worker/app';
+import { MAX_BESKED_BYTES, MAX_ELEMENTER_PR_RUM, MAX_RUM_BYTES } from '../../worker/ramme/graenser';
 import { hentPdf, hentPng, pilHoved } from './eksport';
 import { BLAEK, deltagerFarve, FLADE, PIL_FARVE, SEDDEL_FYLD, STREG_FARVE, VALGT } from './farver';
 import { FLAGS } from './flags';
@@ -36,7 +37,7 @@ import {
   type Kamera,
   type Punkt,
 } from './geometri';
-import { Historik, type Aendring } from './historik';
+import { Historik, samme, type Aendring, type Anvendelse } from './historik';
 import {
   IkonFortryd,
   IkonGentag,
@@ -64,6 +65,14 @@ const ZOOM_TRIN = 1.25;
 const FLYT_TAERSKEL = 3;
 const DOBBELT_MS = 450;
 const MARKOER_SYNLIG_MS = 5_000;
+/** En pennestreg deles i et nyt element, når de rå punkter når hertil, så forenklingen pr. bevægelse har en fast pris. */
+const PEN_SEGMENT = Math.min(MAX_PUNKTER, 1_200);
+/** Plads til beskedens indpakning ({"t":"saet","id":…,"el":…}) oven i elementets JSON. */
+const BESKED_OMKOST = 128;
+const SEDDEL_TRIN = 10;
+
+const tekstKoder = new TextEncoder();
+const utf8Bytes = (s: string) => tekstKoder.encode(s).length;
 
 type Gestus =
   | { t: 'flyt'; startS: Punkt; orig: Record<string, E>; sidst: Record<string, E>; flyttet: boolean; id: string }
@@ -133,12 +142,40 @@ export function Tool() {
   const historik = useRef(new Historik<E>());
   const afsluttet = useRef<Redigering | null>(null);
 
-  // Kun gyldige elementer tegnes (rummet validerer også, men lokalt kan alt ske).
-  const elementer = useMemo(() => {
+  // Kun gyldige elementer tegnes (rummet validerer også, men lokalt kan alt ske). Pile, hvis
+  // ender ikke findes længere (fx slettet af en anden samtidig), ryddes op i stedet for at
+  // ligge usynligt i rummet.
+  const { elementer, haengende } = useMemo(() => {
     const ud: Record<string, E> = {};
+    const haeng: string[] = [];
     for (const [id, el] of Object.entries(rum.elementer)) if (validerElement(el)) ud[id] = el;
-    return ud;
+    const kanForbindes = (id: string) => {
+      const t = ud[id]?.type;
+      return t === 'seddel' || t === 'ramme';
+    };
+    for (const [id, el] of Object.entries(ud))
+      if (el.type === 'pil' && (!kanForbindes(el.fra) || !kanForbindes(el.til))) {
+        delete ud[id];
+        haeng.push(id);
+      }
+    return { elementer: ud, haengende: haeng };
   }, [rum.elementer]);
+
+  // Rummets brug lige nu (som rummet selv tæller det), så vi kan sige fra lokalt, før rummet
+  // afviser en ændring uden at give besked.
+  const forbrug = useMemo(() => {
+    const bytes: Record<string, number> = {};
+    let ialt = 0;
+    for (const [id, el] of Object.entries(rum.elementer)) {
+      const b = utf8Bytes(JSON.stringify(el));
+      bytes[id] = b;
+      ialt += b;
+    }
+    return { bytes, ialt, antal: Object.keys(rum.elementer).length };
+  }, [rum.elementer]);
+  const forbrugRef = useRef(forbrug);
+  forbrugRef.current = forbrug;
+  const [fuld, setFuld] = useState(false);
 
   // Seneste værdier til event-handlere.
   const st = useRef({ kamera, elementer, vaerktoej, valgt, redigering, penFarve, penTykkelse });
@@ -150,7 +187,48 @@ export function Tool() {
     setHistorikVersion((v) => v + 1);
   }, []);
 
-  const { saet, slet, sendMarkoer } = rum;
+  const { slet, sendMarkoer } = rum;
+  const rumSaet = rum.saet;
+  const rumIdRef = useRef(rum.id);
+  rumIdRef.current = rum.id;
+  const rumElementer = useRef(rum.elementer);
+  rumElementer.current = rum.elementer;
+
+  /**
+   * Sætter et element, men kun hvis rummet vil tage imod det: ugyldige elementer, for store
+   * beskeder og ændringer, der ville sprænge rummets grænser, afvises her med en besked til
+   * brugeren i stedet for at blive afvist tavst af rummet (og så forsvinde ved næste snapshot).
+   */
+  const saet = useCallback(
+    (id: string, el: E): boolean => {
+      if (!validerElement(el)) return false;
+      const b = utf8Bytes(JSON.stringify(el));
+      const f = forbrugRef.current;
+      const gammel = f.bytes[id] ?? 0;
+      const ny = !(id in rumElementer.current);
+      if (
+        b + BESKED_OMKOST > MAX_BESKED_BYTES ||
+        (rumIdRef.current && ((ny && f.antal >= MAX_ELEMENTER_PR_RUM) || f.ialt - gammel + b > MAX_RUM_BYTES))
+      ) {
+        setFuld(true);
+        return false;
+      }
+      rumSaet(id, el);
+      return true;
+    },
+    [rumSaet],
+  );
+
+  useEffect(() => {
+    if (!fuld) return;
+    const t = setTimeout(() => setFuld(false), 6_000);
+    return () => clearTimeout(t);
+  }, [fuld]);
+
+  // Hængende pile slettes (af den, der ser dem; at slette to gange er ufarligt).
+  useEffect(() => {
+    for (const id of haengende) slet(id);
+  }, [haengende, slet]);
 
   // --- Kamera ---------------------------------------------------------------------------
   const fladeMidte = useCallback((): Punkt => {
@@ -199,25 +277,34 @@ export function Tool() {
     [slet, gemHistorik],
   );
 
-  const afslutRedigering = useCallback(() => {
-    const r = st.current.redigering;
-    if (!r || afsluttet.current === r) return;
-    afsluttet.current = r;
-    const efter = st.current.elementer[r.id] ?? null;
-    gemHistorik([{ id: r.id, foer: r.foer, efter }]);
-    setRedigering(null);
-    setVaerktoej('vaelg');
-  }, [gemHistorik]);
+  const afslutRedigering = useCallback(
+    (tastatur = false) => {
+      const r = st.current.redigering;
+      if (!r || afsluttet.current === r) return;
+      afsluttet.current = r;
+      const efter = st.current.elementer[r.id] ?? null;
+      gemHistorik([{ id: r.id, foer: r.foer, efter }]);
+      setRedigering(null);
+      setVaerktoej('vaelg');
+      // Fra tastaturet: fokus tilbage på sedlen, så man kan fortsætte derfra.
+      if (tastatur)
+        requestAnimationFrame(() => fladeRef.current?.querySelector<HTMLElement>(`[data-testid="seddel"][data-id="${r.id}"]`)?.focus());
+    },
+    [gemHistorik],
+  );
 
   const anvend = useCallback(
-    (liste: { id: string; vaerdi: E | null }[] | null) => {
+    (liste: Anvendelse<E>[] | null) => {
       if (!liste) return;
       setRedigering(null);
-      for (const { id, vaerdi } of liste) {
+      // Kun egne ændringer: har en anden ændret eller slettet elementet siden, røres det ikke.
+      const nu = rumElementer.current;
+      const anvendt = liste.filter(({ id, forventet }) => samme(nu[id] ?? null, forventet));
+      for (const { id, vaerdi } of anvendt) {
         if (vaerdi) saet(id, vaerdi);
         else slet(id);
       }
-      setValgt((v) => (v && liste.some((a) => a.id === v && !a.vaerdi) ? null : v));
+      setValgt((v) => (v && anvendt.some((a) => a.id === v && !a.vaerdi) ? null : v));
       setHistorikVersion((v) => v + 1);
     },
     [saet, slet],
@@ -312,7 +399,16 @@ export function Tool() {
     (g: Gestus, e: { clientX: number; clientY: number } | null) => {
       const { kamera: k, elementer: alle } = st.current;
       if (g.t === 'flyt') {
-        if (g.flyttet) gemHistorik(Object.keys(g.orig).map((id) => ({ id, foer: g.orig[id] ?? null, efter: g.sidst[id] ?? null })));
+        if (g.flyttet)
+          gemHistorik(
+            Object.keys(g.sidst).map((id) => {
+              const o = g.orig[id] ?? null;
+              const efter = g.sidst[id] ?? null;
+              // Før = det samme element på sin gamle plads (andres samtidige tekstændringer bevares).
+              const foer = o && efter && (efter.type === 'seddel' || efter.type === 'ramme') && (o.type === 'seddel' || o.type === 'ramme') ? { ...efter, x: o.x, y: o.y } : o;
+              return { id, foer, efter };
+            }),
+          );
         else if (e) {
           // Et tryk: vælg, og to tryk på samme seddel/ramme åbner redigeringen.
           const tid = Date.now();
@@ -329,9 +425,10 @@ export function Tool() {
         const v = skaermTilVerden(k, tilSkaerm(e));
         const id = nytId();
         const el: Seddel = { type: 'seddel', x: klemKoord(v.x - SEDDEL_B / 2), y: klemKoord(v.y - SEDDEL_H / 2), b: SEDDEL_B, h: SEDDEL_H, tekst: '', farve: 'gul' };
-        saet(id, el);
-        setValgt(id);
-        setRedigering({ id, foer: null });
+        if (saet(id, el)) {
+          setValgt(id);
+          setRedigering({ id, foer: null });
+        }
       } else if (g.t === 'pil') {
         setForhaand(null);
         let til: string | null = null;
@@ -343,9 +440,10 @@ export function Tool() {
         if (til && til !== g.fra && alle[g.fra]) {
           const id = nytId();
           const pil: Pil = { type: 'pil', fra: g.fra, til };
-          saet(id, pil);
-          gemHistorik([{ id, foer: null, efter: pil }]);
-          setValgt(id);
+          if (saet(id, pil)) {
+            gemHistorik([{ id, foer: null, efter: pil }]);
+            setValgt(id);
+          }
         }
         setVaerktoej('vaelg');
       } else if (g.t === 'ramme') {
@@ -363,9 +461,10 @@ export function Tool() {
             h: Math.min(20_000, Math.max(40, afrund(r.h))),
             titel: s.nyRamme,
           };
-          saet(id, ramme);
-          setValgt(id);
-          setRedigering({ id, foer: null });
+          if (saet(id, ramme)) {
+            setValgt(id);
+            setRedigering({ id, foer: null });
+          }
         } else setVaerktoej('vaelg');
       } else if (g.t === 'pen') {
         gemHistorik(Object.entries(g.sidst).map(([id, el]) => ({ id, foer: null, efter: el })));
@@ -423,8 +522,8 @@ export function Tool() {
       const id = nytId();
       const { penFarve: farve, penTykkelse: tykkelse } = st.current;
       const streg: Streg = { type: 'streg', punkter: [klemKoord(vp.x), klemKoord(vp.y)], farve, tykkelse };
-      saet(id, streg);
-      g = { t: 'pen', id, raa: [...streg.punkter], sidst: { [id]: streg }, farve, tykkelse };
+      const ok = saet(id, streg);
+      g = { t: 'pen', id, raa: [...streg.punkter], sidst: ok ? { [id]: streg } : {}, farve, tykkelse };
     } else if (elId && el) {
       setValgt(elId);
       const orig: Record<string, E> = { [elId]: el };
@@ -473,10 +572,21 @@ export function Tool() {
       g.flyttet = true;
       const dx = (p.x - g.startS.x) / k.zoom;
       const dy = (p.y - g.startS.y) / k.zoom;
+      const nu = st.current.elementer;
       for (const [id, el] of Object.entries(g.orig)) {
-        const ny = flyttet(el, dx, dy);
-        g.sidst[id] = ny;
-        saet(id, ny);
+        const aktuel = nu[id];
+        if (!aktuel) {
+          // Slettet af en anden under trækket: genopliv det ikke.
+          delete g.sidst[id];
+          continue;
+        }
+        // Positionen regnes fra startpladsen, resten (tekst, farve, titel) tages fra den
+        // aktuelle værdi, så en andens samtidige ændring ikke overskrives.
+        const ny =
+          (aktuel.type === 'seddel' || aktuel.type === 'ramme') && (el.type === 'seddel' || el.type === 'ramme')
+            ? { ...aktuel, x: klemKoord(el.x + dx), y: klemKoord(el.y + dy) }
+            : flyttet(el, dx, dy);
+        if (saet(id, ny)) g.sidst[id] = ny;
       }
     } else if (g.t === 'pil') {
       setForhaand({ pil: { fra: g.fra, til: skaermTilVerden(k, p) } });
@@ -486,19 +596,16 @@ export function Tool() {
       const v = skaermTilVerden(k, p);
       const n = g.raa.length;
       if (Math.hypot(v.x - (g.raa[n - 2] ?? 0), v.y - (g.raa[n - 1] ?? 0)) < 1.5 / k.zoom) return;
-      g.raa.push(klemKoord(v.x), klemKoord(v.y));
-      let punkter = forenkl(g.raa, 0.6 / k.zoom).map(afrund);
-      if (punkter.length > MAX_PUNKTER) {
-        // Lange streger deles op i flere elementer (et element er højst 64 KiB).
-        const sidsteX = g.raa[n - 2] ?? 0;
-        const sidsteY = g.raa[n - 1] ?? 0;
+      if (n + 2 > PEN_SEGMENT) {
+        // Lange streger deles op i flere elementer, så hverken forenklingen ved hver bevægelse
+        // eller elementets størrelse (højst 64 KiB pr. besked) vokser med stregens længde.
         g.id = nytId();
-        g.raa = [sidsteX, sidsteY, klemKoord(v.x), klemKoord(v.y)];
-        punkter = [...g.raa];
+        g.raa = [g.raa[n - 2] ?? 0, g.raa[n - 1] ?? 0];
       }
+      g.raa.push(klemKoord(v.x), klemKoord(v.y));
+      const punkter = forenkl(g.raa, 0.6 / k.zoom).map(afrund);
       const streg: Streg = { type: 'streg', punkter, farve: g.farve, tykkelse: g.tykkelse };
-      g.sidst[g.id] = streg;
-      saet(g.id, streg);
+      if (saet(g.id, streg)) g.sidst[g.id] = streg;
     }
   };
 
@@ -613,6 +720,11 @@ export function Tool() {
       {deler === 'fejl' && !rum.id && (
         <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
           {s.delFejl}
+        </p>
+      )}
+      {fuld && (
+        <p role="alert" data-testid="tavle-fuld" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+          {s.fuld}
         </p>
       )}
       {eksportFejl && (
@@ -792,8 +904,17 @@ export function Tool() {
               valgt={valgt === id}
               redigerer={redigering?.id === id}
               s={s}
-              onTekst={(tekst) => saet(id, { ...sd, tekst })}
+              onTekst={(tekst, h) => saet(id, { ...sd, tekst, h: Math.max(sd.h, Math.min(4_000, h)) })}
               onFaerdig={afslutRedigering}
+              onVaelg={() => setValgt(id)}
+              onRediger={() => {
+                setValgt(id);
+                setRedigering({ id, foer: sd });
+              }}
+              onFlyt={(dx, dy) => {
+                const ny: Seddel = { ...sd, x: klemKoord(sd.x + dx), y: klemKoord(sd.y + dy) };
+                if (saet(id, ny)) gemHistorik([{ id, foer: sd, efter: ny }]);
+              }}
             />
           ))}
         </div>
@@ -853,8 +974,7 @@ export function Tool() {
                     aktiv={valgtEl.farve === f}
                     onClick={() => {
                       const ny: Seddel = { ...valgtEl, farve: f as SeddelFarve };
-                      saet(valgt, ny);
-                      gemHistorik([{ id: valgt, foer: valgtEl, efter: ny }]);
+                      if (saet(valgt, ny)) gemHistorik([{ id: valgt, foer: valgtEl, efter: ny }]);
                     }}
                   />
                 ))}
@@ -924,17 +1044,66 @@ function FarveKnap({ label, farve, aktiv, onClick }: { label: string; farve: str
   );
 }
 
-function SeddelVisning(props: { id: string; sd: Seddel; valgt: boolean; redigerer: boolean; s: Tekster; onTekst: (t: string) => void; onFaerdig: () => void }) {
+function SeddelVisning(props: {
+  id: string;
+  sd: Seddel;
+  valgt: boolean;
+  redigerer: boolean;
+  s: Tekster;
+  onTekst: (t: string, hoejde: number) => void;
+  onFaerdig: (tastatur?: boolean) => void;
+  onVaelg: () => void;
+  onRediger: () => void;
+  onFlyt: (dx: number, dy: number) => void;
+}) {
   const { id, sd, valgt, redigerer, s } = props;
+  const hjaelpId = useId();
   return (
     <div
       data-testid="seddel"
       data-id={id}
       data-el={id}
       data-valgt={valgt ? 'true' : 'false'}
-      className={`absolute flex flex-col rounded-sm shadow-[2px_3px_0_rgba(15,23,42,0.12)] ${valgt ? 'outline-2 outline-offset-2 outline-[#2563eb] outline-solid' : ''}`}
+      // Sedlen kan nås og bruges med tastaturet: Tab for at vælge, Enter for at rette,
+      // piletaster for at flytte og Delete (global genvej) for at slette.
+      {...(redigerer
+        ? {}
+        : {
+            tabIndex: 0,
+            role: 'button',
+            // Navnet er sedlens egen tekst (fra indholdet); en tom seddel får et navn her.
+            ...(sd.tekst.trim() ? {} : { 'aria-label': s.seddelKnap('') }),
+            'aria-describedby': hjaelpId,
+            'aria-pressed': valgt,
+          })}
+      onFocus={redigerer ? undefined : props.onVaelg}
+      onKeyDown={
+        redigerer
+          ? undefined
+          : (e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === 'F2') {
+                e.preventDefault();
+                props.onRediger();
+                return;
+              }
+              const trin = e.shiftKey ? SEDDEL_TRIN * 5 : SEDDEL_TRIN;
+              const flyt: Record<string, [number, number]> = { ArrowLeft: [-trin, 0], ArrowRight: [trin, 0], ArrowUp: [0, -trin], ArrowDown: [0, trin] };
+              const d = flyt[e.key];
+              if (d) {
+                e.preventDefault();
+                props.onFlyt(d[0], d[1]);
+              }
+            }
+      }
+      className={`absolute flex flex-col rounded-sm shadow-[2px_3px_0_rgba(15,23,42,0.12)] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8] focus-visible:outline-solid ${valgt ? 'outline-2 outline-offset-2 outline-[#2563eb] outline-solid' : ''}`}
       style={{ left: sd.x, top: sd.y, width: sd.b, height: sd.h, backgroundColor: SEDDEL_FYLD[sd.farve], color: BLAEK }}
     >
+      {!redigerer && (
+        <span id={hjaelpId} className="sr-only">
+          {s.seddelHjaelp}
+        </span>
+      )}
       {redigerer ? (
         <textarea
           data-testid="seddel-tekst"
@@ -942,24 +1111,31 @@ function SeddelVisning(props: { id: string; sd: Seddel; valgt: boolean; redigere
           autoFocus
           maxLength={2000}
           value={sd.tekst}
-          onChange={(e) => props.onTekst(e.target.value)}
+          onChange={(e) => {
+            // Sedlen vokser med teksten, så intet bliver skjult. scrollHeight er i sedlens
+            // egne enheder (zoom er en transform og påvirker ikke layoutet).
+            const felt = e.currentTarget;
+            props.onTekst(felt.value, felt.scrollHeight);
+          }}
           onFocus={(e) => {
             const n = e.currentTarget.value.length;
             e.currentTarget.setSelectionRange(n, n);
           }}
-          onBlur={props.onFaerdig}
+          onBlur={() => props.onFaerdig()}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               e.preventDefault();
               e.stopPropagation();
-              props.onFaerdig();
+              props.onFaerdig(true);
             }
           }}
           className="h-full w-full resize-none select-text bg-transparent p-3 text-base leading-snug outline-none"
           style={{ color: BLAEK }}
         />
       ) : (
-        <p className="h-full overflow-hidden p-3 text-base leading-snug break-words whitespace-pre-wrap">{sd.tekst}</p>
+        <p className="h-full overflow-hidden p-3 text-base leading-snug break-words whitespace-pre-wrap">
+          {sd.tekst}
+        </p>
       )}
     </div>
   );
@@ -985,7 +1161,7 @@ function RammeVisning(props: { id: string; r: Ramme; valgt: boolean; redigerer: 
             value={r.titel}
             onChange={(e) => props.onTitel(e.target.value)}
             onFocus={(e) => e.currentTarget.select()}
-            onBlur={props.onFaerdig}
+            onBlur={() => props.onFaerdig()}
             onKeyDown={(e) => {
               if (e.key === 'Escape' || e.key === 'Enter') {
                 e.preventDefault();

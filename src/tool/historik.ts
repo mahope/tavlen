@@ -6,6 +6,24 @@ export interface Aendring<E> {
   efter: E | null;
 }
 export type Post<E> = Aendring<E>[];
+export interface Anvendelse<E> {
+  id: string;
+  vaerdi: E | null;
+  forventet: E | null;
+}
+
+/** Samme værdi uanset nøglernes rækkefølge (elementer er rene JSON-værdier). */
+export function samme(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(rb, k) && samme(ra[k], rb[k]));
+}
 
 export class Historik<E> {
   private fortrydStak: Post<E>[] = [];
@@ -28,18 +46,22 @@ export class Historik<E> {
     this.gentagStak = [];
   }
 
-  /** Det, der skal sættes for at fortryde: hvert id med sin tidligere værdi. */
-  fortryd(): { id: string; vaerdi: E | null }[] | null {
+  /**
+   * Det, der skal sættes for at fortryde: hvert id med sin tidligere værdi og den værdi,
+   * elementet forventes at have nu. Afviger den nuværende værdi (en anden har ændret
+   * elementet siden), skal ændringen springes over, så kun egne ændringer fortrydes.
+   */
+  fortryd(): Anvendelse<E>[] | null {
     const p = this.fortrydStak.pop();
     if (!p) return null;
     this.gentagStak.push(p);
-    return [...p].reverse().map((a) => ({ id: a.id, vaerdi: a.foer }));
+    return [...p].reverse().map((a) => ({ id: a.id, vaerdi: a.foer, forventet: a.efter }));
   }
 
-  gentag(): { id: string; vaerdi: E | null }[] | null {
+  gentag(): Anvendelse<E>[] | null {
     const p = this.gentagStak.pop();
     if (!p) return null;
     this.fortrydStak.push(p);
-    return p.map((a) => ({ id: a.id, vaerdi: a.efter }));
+    return p.map((a) => ({ id: a.id, vaerdi: a.efter, forventet: a.foer }));
   }
 }
