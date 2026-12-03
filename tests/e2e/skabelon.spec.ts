@@ -1,5 +1,5 @@
 // Checks the fixed frame. Kept in every tool; the night's own tests go in tests/acceptance/.
-// Klasse B (skabelon-b): som skabelon/tests/e2e/skabelon.spec.ts, men med eksemplet med delte sedler.
+// Klasse B: som skabelon/tests/e2e/skabelon.spec.ts, tilpasset Tavlen.
 import { expect, test } from '@playwright/test';
 
 test('rammen har AI-mærke, skifteseddel, privatliv og misbrugsknap', async ({ page }) => {
@@ -19,7 +19,12 @@ test('rammen har AI-mærke, skifteseddel, privatliv og misbrugsknap', async ({ p
 
 test('sætter ingen cookies og bruger ingen lagring ved indlæsning', async ({ page, context }) => {
   await page.goto('/');
-  await page.getByRole('textbox', { name: 'Ny seddel' }).fill('Hej med dig');
+  await page.getByTestId('vaerktoej-seddel').click();
+  const f = await page.getByTestId('flade').boundingBox();
+  if (!f) throw new Error('ingen flade');
+  await page.mouse.click(f.x + f.width / 2, f.y + f.height / 2);
+  await page.getByTestId('seddel-tekst').fill('Hej med dig');
+  await page.keyboard.press('Escape');
   expect(await context.cookies()).toEqual([]);
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
 });
@@ -32,16 +37,18 @@ test('sprogskift skifter rammen til engelsk', async ({ page }) => {
   await expect(page.locator('[data-shipbymorning-footer]')).toContainText('Advent calendar with four doors');
 });
 
-test('eksempelværktøjet virker lokalt uden backend', async ({ page }) => {
+test('tavlen virker lokalt uden backend, og deling fejler pænt', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByText('Kun i din browser')).toBeVisible();
-  await page.getByRole('textbox', { name: 'Ny seddel' }).fill('Første seddel');
-  await page.getByRole('button', { name: 'Tilføj' }).click();
-  await expect(page.getByRole('listitem')).toContainText('Første seddel');
+  await expect(page.getByTestId('forbindelse')).toHaveText('Kun i din browser');
+  await page.getByTestId('vaerktoej-seddel').click();
+  const f = await page.getByTestId('flade').boundingBox();
+  if (!f) throw new Error('ingen flade');
+  await page.mouse.click(f.x + f.width / 2, f.y + f.height / 2);
+  await page.getByTestId('seddel-tekst').fill('Første seddel');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('seddel')).toContainText('Første seddel');
   // Uden Worker (vite preview) kan rummet ikke oprettes; sedlerne bliver.
-  await page.getByRole('button', { name: 'Del med andre' }).click();
-  await expect(page.getByRole('alert')).toContainText('Rummet kunne ikke oprettes');
-  await expect(page.getByRole('listitem')).toContainText('Første seddel');
-  await page.getByRole('button', { name: 'Fjern sedlen Første seddel' }).click();
-  await expect(page.getByText('Ingen sedler endnu.')).toBeVisible();
+  await page.getByRole('button', { name: 'Del tavle' }).click();
+  await expect(page.getByRole('alert')).toContainText('kunne ikke deles');
+  await expect(page.getByTestId('seddel')).toContainText('Første seddel');
 });

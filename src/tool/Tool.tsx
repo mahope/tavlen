@@ -1,66 +1,524 @@
-// Eksempelværktøj til klasse B: fælles sedler, som flere kan skrive i samtidig. Builderne
-// erstatter alt i src/tool/ (eksporten Tool skal blive) og reglerne i worker/app.ts.
-// useRum() fra rammen giver elementer, status og deling; værktøjet virker også lokalt.
-import { useId, useState } from 'react';
+// Tavlen: en uendelig whiteboard med sedler, pile, rammer og pen, delt i realtid via rammens
+// useRum(). Alt brugerindhold vises som tekst gennem React (aldrig som HTML).
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { useLang } from '../shipbymorning/Frame';
 import { useRum, type RumStatus } from '../shipbymorning/rum';
-import type { Seddel } from '../../worker/app';
+import {
+  MAX_KOORD,
+  MAX_PUNKTER,
+  SEDDEL_FARVER,
+  STREG_FARVER,
+  TYKKELSER,
+  validerElement,
+  type Pil,
+  type Ramme,
+  type Seddel,
+  type SeddelFarve,
+  type Streg,
+  type StregFarve,
+  type TavleElement,
+  type Tykkelse,
+} from '../../worker/app';
+import { hentPdf, hentPng, pilHoved } from './eksport';
+import { BLAEK, deltagerFarve, FLADE, PIL_FARVE, SEDDEL_FYLD, STREG_FARVE, VALGT } from './farver';
+import { FLAGS } from './flags';
+import {
+  elementBoks,
+  forenkl,
+  iBoks,
+  knib,
+  panorer,
+  pilEnder,
+  rektangel,
+  skaermTilVerden,
+  verdenTilSkaerm,
+  zoomOmkring,
+  type Kamera,
+  type Punkt,
+} from './geometri';
+import { Historik, type Aendring } from './historik';
+import {
+  IkonFortryd,
+  IkonGentag,
+  IkonHent,
+  IkonMinus,
+  IkonPen,
+  IkonPerson,
+  IkonPil,
+  IkonPlus,
+  IkonRamme,
+  IkonSeddel,
+  IkonSlet,
+  IkonVaelg,
+} from './Ikoner';
+import { tekster, type Tekster } from './tekster';
 
-const text = {
-  da: {
-    label: 'Ny seddel',
-    add: 'Tilføj',
-    remove: (t: string) => `Fjern sedlen ${t}`,
-    empty: 'Ingen sedler endnu.',
-    share: 'Del med andre',
-    sharing: 'Opretter rum …',
-    shareFailed: 'Rummet kunne ikke oprettes. Sedlerne er stadig her.',
-    link: 'Link til rummet',
-    copy: 'Kopiér link',
-    copied: 'Kopieret',
-    people: (n: number) => (n === 1 ? '1 i rummet' : `${n} i rummet`),
-    status: { lokal: 'Kun i din browser', forbinder: 'Forbinder …', forbundet: 'Forbundet', afbrudt: 'Afbrudt, prøver igen …', fuldt: 'Rummet er fuldt' } satisfies Record<RumStatus, string>,
-  },
-  en: {
-    label: 'New note',
-    add: 'Add',
-    remove: (t: string) => `Remove the note ${t}`,
-    empty: 'No notes yet.',
-    share: 'Share with others',
-    sharing: 'Creating room …',
-    shareFailed: 'The room could not be created. Your notes are still here.',
-    link: 'Link to the room',
-    copy: 'Copy link',
-    copied: 'Copied',
-    people: (n: number) => (n === 1 ? '1 in the room' : `${n} in the room`),
-    status: { lokal: 'Only in your browser', forbinder: 'Connecting …', forbundet: 'Connected', afbrudt: 'Disconnected, retrying …', fuldt: 'The room is full' } satisfies Record<RumStatus, string>,
-  },
-};
+type Vaerktoej = 'vaelg' | 'seddel' | 'pil' | 'ramme' | 'pen';
+type E = TavleElement;
 
-function nytId(): string {
-  const b = new Uint8Array(9);
-  crypto.getRandomValues(b);
-  return [...b].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 16);
+const SEDDEL_B = 160;
+const SEDDEL_H = 120;
+const RAMME_STD = { b: 480, h: 320 };
+const RAMME_TITEL_H = 36;
+const ZOOM_TRIN = 1.25;
+const FLYT_TAERSKEL = 3;
+const DOBBELT_MS = 450;
+const MARKOER_SYNLIG_MS = 5_000;
+
+type Gestus =
+  | { t: 'flyt'; startS: Punkt; orig: Record<string, E>; sidst: Record<string, E>; flyttet: boolean; id: string }
+  | { t: 'panorer'; sidst: Punkt; startS: Punkt; flyttet: boolean }
+  | { t: 'seddel'; startS: Punkt }
+  | { t: 'pil'; fra: string }
+  | { t: 'ramme'; startV: Punkt }
+  | { t: 'pen'; id: string; raa: number[]; sidst: Record<string, Streg>; farve: StregFarve; tykkelse: Tykkelse }
+  | { t: 'knib' };
+
+interface Redigering {
+  id: string;
+  foer: E | null;
 }
 
-const FARVE_KLASSE: Record<Seddel['farve'], string> = {
-  gul: 'border-l-lamp',
-  blaa: 'border-l-ink',
-  groen: 'border-l-muted',
-};
+function nytId(): string {
+  const b = new Uint8Array(12);
+  crypto.getRandomValues(b);
+  return [...b].map((x) => (x % 36).toString(36)).join('');
+}
+
+const afrund = (v: number) => Math.round(v * 100) / 100;
+const klemKoord = (v: number) => Math.max(-MAX_KOORD, Math.min(MAX_KOORD, afrund(v)));
+
+function flyttet(el: E, dx: number, dy: number): E {
+  if (el.type === 'seddel' || el.type === 'ramme') return { ...el, x: klemKoord(el.x + dx), y: klemKoord(el.y + dy) };
+  if (el.type === 'streg') return { ...el, punkter: el.punkter.map((v, i) => klemKoord(v + (i % 2 === 0 ? dx : dy))) };
+  return el;
+}
+
+function erTekstfelt(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  return t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
+}
+
+function stregSti(p: readonly number[]): string {
+  if (p.length < 2) return '';
+  let d = `M${p[0]} ${p[1]}`;
+  if (p.length === 2) return `${d}L${(p[0] ?? 0) + 0.01} ${p[1]}`;
+  for (let i = 2; i + 1 < p.length; i += 2) d += `L${p[i]} ${p[i + 1]}`;
+  return d;
+}
 
 export function Tool() {
   const { lang } = useLang();
-  const s = text[lang];
-  const id = useId();
-  const rum = useRum<Seddel & { [k: string]: string }>();
-  const [ny, setNy] = useState('');
+  const s = tekster[lang];
+  const uid = useId();
+  const rum = useRum<E>();
+
+  const [vaerktoej, setVaerktoej] = useState<Vaerktoej>('vaelg');
+  const [kamera, setKamera] = useState<Kamera>({ x: 0, y: 0, zoom: 1 });
+  const [valgt, setValgt] = useState<string | null>(null);
+  const [redigering, setRedigering] = useState<Redigering | null>(null);
+  const [penFarve, setPenFarve] = useState<StregFarve>('sort');
+  const [penTykkelse, setPenTykkelse] = useState<Tykkelse>(4);
   const [deler, setDeler] = useState<'nej' | 'ja' | 'fejl'>('nej');
   const [kopieret, setKopieret] = useState(false);
+  const [eksportFejl, setEksportFejl] = useState(false);
+  const [forhaand, setForhaand] = useState<{ pil?: { fra: string; til: Punkt }; ramme?: { a: Punkt; b: Punkt } } | null>(null);
+  const [, setNu] = useState(0);
+  const [, setHistorikVersion] = useState(0);
 
-  const sedler = Object.entries(rum.elementer);
+  const fladeRef = useRef<HTMLDivElement | null>(null);
+  const gestus = useRef<{ pointerId: number; g: Gestus } | null>(null);
+  const touch = useRef(new Map<number, Punkt>());
+  const sidsteTap = useRef<{ id: string; tid: number } | null>(null);
+  const historik = useRef(new Historik<E>());
+  const afsluttet = useRef<Redigering | null>(null);
 
+  // Kun gyldige elementer tegnes (rummet validerer også, men lokalt kan alt ske).
+  const elementer = useMemo(() => {
+    const ud: Record<string, E> = {};
+    for (const [id, el] of Object.entries(rum.elementer)) if (validerElement(el)) ud[id] = el;
+    return ud;
+  }, [rum.elementer]);
+
+  // Seneste værdier til event-handlere.
+  const st = useRef({ kamera, elementer, vaerktoej, valgt, redigering, penFarve, penTykkelse });
+  st.current = { kamera, elementer, vaerktoej, valgt, redigering, penFarve, penTykkelse };
+
+  const gemHistorik = useCallback((post: Aendring<E>[]) => {
+    if (!FLAGS.fortryd) return;
+    historik.current.gem(post);
+    setHistorikVersion((v) => v + 1);
+  }, []);
+
+  const { saet, slet, sendMarkoer } = rum;
+
+  // --- Kamera ---------------------------------------------------------------------------
+  const fladeMidte = useCallback((): Punkt => {
+    const r = fladeRef.current?.getBoundingClientRect();
+    return r ? { x: r.width / 2, y: r.height / 2 } : { x: 0, y: 0 };
+  }, []);
+  const zoomKnap = useCallback((faktor: number) => setKamera((k) => zoomOmkring(k, faktor, fladeMidte())), [fladeMidte]);
+  const zoom100 = useCallback(() => setKamera((k) => zoomOmkring(k, 1 / k.zoom, fladeMidte())), [fladeMidte]);
+
+  const tilSkaerm = useCallback((e: { clientX: number; clientY: number }): Punkt => {
+    const r = fladeRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+  }, []);
+
+  // Wheel: ikke passiv, så browserens egen zoom/rulning stoppes på fladen.
+  useEffect(() => {
+    const f = fladeRef.current;
+    if (!f) return;
+    const paaHjul = (e: WheelEvent) => {
+      e.preventDefault();
+      const enhed = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? f.clientHeight : 1;
+      const dx = e.deltaX * enhed;
+      const dy = e.deltaY * enhed;
+      const p = tilSkaerm(e);
+      if (e.ctrlKey || e.metaKey) {
+        const faktor = Math.exp(-Math.max(-100, Math.min(100, dy)) / 100);
+        setKamera((k) => zoomOmkring(k, faktor, p));
+      } else setKamera((k) => panorer(k, -dx, -dy));
+    };
+    f.addEventListener('wheel', paaHjul, { passive: false });
+    return () => f.removeEventListener('wheel', paaHjul);
+  }, [tilSkaerm]);
+
+  // --- Elementer ------------------------------------------------------------------------
+  const sletElement = useCallback(
+    (id: string) => {
+      const alle = st.current.elementer;
+      const el = alle[id];
+      if (!el) return;
+      const post: Aendring<E>[] = [{ id, foer: el, efter: null }];
+      for (const [pid, p] of Object.entries(alle)) if (p.type === 'pil' && (p.fra === id || p.til === id)) post.push({ id: pid, foer: p, efter: null });
+      for (const a of post) slet(a.id);
+      gemHistorik(post);
+      setValgt(null);
+    },
+    [slet, gemHistorik],
+  );
+
+  const afslutRedigering = useCallback(() => {
+    const r = st.current.redigering;
+    if (!r || afsluttet.current === r) return;
+    afsluttet.current = r;
+    const efter = st.current.elementer[r.id] ?? null;
+    gemHistorik([{ id: r.id, foer: r.foer, efter }]);
+    setRedigering(null);
+    setVaerktoej('vaelg');
+  }, [gemHistorik]);
+
+  const anvend = useCallback(
+    (liste: { id: string; vaerdi: E | null }[] | null) => {
+      if (!liste) return;
+      setRedigering(null);
+      for (const { id, vaerdi } of liste) {
+        if (vaerdi) saet(id, vaerdi);
+        else slet(id);
+      }
+      setValgt((v) => (v && liste.some((a) => a.id === v && !a.vaerdi) ? null : v));
+      setHistorikVersion((v) => v + 1);
+    },
+    [saet, slet],
+  );
+  const fortryd = useCallback(() => anvend(historik.current.fortryd()), [anvend]);
+  const gentag = useCallback(() => anvend(historik.current.gentag()), [anvend]);
+
+  const vaelgVaerktoej = useCallback((v: Vaerktoej) => {
+    setVaerktoej(v);
+    if (v !== 'vaelg') setValgt(null);
+  }, []);
+
+  // --- Tastatur ---------------------------------------------------------------------------
+  useEffect(() => {
+    const paaTast = (e: KeyboardEvent) => {
+      if (erTekstfelt(e.target) || e.altKey) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const tast = e.key.toLowerCase();
+      if (mod) {
+        if (!FLAGS.fortryd) return;
+        if (tast === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          fortryd();
+        } else if ((tast === 'z' && e.shiftKey) || tast === 'y') {
+          e.preventDefault();
+          gentag();
+        }
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const v = st.current.valgt;
+        if (v) {
+          e.preventDefault();
+          sletElement(v);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        setValgt(null);
+        setVaerktoej('vaelg');
+        return;
+      }
+      if (!FLAGS.genveje) return;
+      const genvej: Record<string, () => void> = {
+        v: () => vaelgVaerktoej('vaelg'),
+        n: () => vaelgVaerktoej('seddel'),
+        a: () => vaelgVaerktoej('pil'),
+        '+': () => zoomKnap(ZOOM_TRIN),
+        '=': () => zoomKnap(ZOOM_TRIN),
+        '-': () => zoomKnap(1 / ZOOM_TRIN),
+        '0': () => zoom100(),
+      };
+      if (FLAGS.rammer) genvej.f = () => vaelgVaerktoej('ramme');
+      if (FLAGS.pen) genvej.p = () => vaelgVaerktoej('pen');
+      const h = genvej[e.key] ?? genvej[tast];
+      if (h) {
+        e.preventDefault();
+        h();
+      }
+    };
+    addEventListener('keydown', paaTast);
+    return () => removeEventListener('keydown', paaTast);
+  }, [fortryd, gentag, sletElement, vaelgVaerktoej, zoomKnap, zoom100]);
+
+  // --- Markører: skjul efter 5 sekunders stilhed --------------------------------------------
+  const harMarkoerer = FLAGS.markoerer && Object.keys(rum.markoerer).length > 0;
+  useEffect(() => {
+    if (!harMarkoerer) return;
+    const t = setInterval(() => setNu(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [harMarkoerer]);
+
+  // --- Pointer ------------------------------------------------------------------------------
+  /** Den øverste seddel, ellers den mindste ramme, under et verdenspunkt. */
+  const ramt = useCallback((v: Punkt): string | null => {
+    const alle = Object.entries(st.current.elementer);
+    for (let i = alle.length - 1; i >= 0; i--) {
+      const [id, el] = alle[i] as [string, E];
+      if (el.type === 'seddel' && iBoks(v, el)) return id;
+    }
+    let bedst: string | null = null;
+    let areal = Infinity;
+    for (const [id, el] of alle)
+      if (el.type === 'ramme' && iBoks(v, el) && el.b * el.h < areal) {
+        bedst = id;
+        areal = el.b * el.h;
+      }
+    return bedst;
+  }, []);
+
+  const afslutGestus = useCallback(
+    (g: Gestus, e: { clientX: number; clientY: number } | null) => {
+      const { kamera: k, elementer: alle } = st.current;
+      if (g.t === 'flyt') {
+        if (g.flyttet) gemHistorik(Object.keys(g.orig).map((id) => ({ id, foer: g.orig[id] ?? null, efter: g.sidst[id] ?? null })));
+        else if (e) {
+          // Et tryk: vælg, og to tryk på samme seddel/ramme åbner redigeringen.
+          const tid = Date.now();
+          const forrige = sidsteTap.current;
+          const el = alle[g.id];
+          if (forrige && forrige.id === g.id && tid - forrige.tid < DOBBELT_MS && el && (el.type === 'seddel' || el.type === 'ramme')) {
+            sidsteTap.current = null;
+            setRedigering({ id: g.id, foer: el });
+          } else sidsteTap.current = { id: g.id, tid };
+        }
+      } else if (g.t === 'panorer') {
+        if (!g.flyttet) setValgt(null);
+      } else if (g.t === 'seddel' && e) {
+        const v = skaermTilVerden(k, tilSkaerm(e));
+        const id = nytId();
+        const el: Seddel = { type: 'seddel', x: klemKoord(v.x - SEDDEL_B / 2), y: klemKoord(v.y - SEDDEL_H / 2), b: SEDDEL_B, h: SEDDEL_H, tekst: '', farve: 'gul' };
+        saet(id, el);
+        setValgt(id);
+        setRedigering({ id, foer: null });
+      } else if (g.t === 'pil') {
+        setForhaand(null);
+        let til: string | null = null;
+        if (e) {
+          const maal = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-el]')?.dataset.el;
+          const mEl = maal ? alle[maal] : undefined;
+          til = maal && mEl && (mEl.type === 'seddel' || mEl.type === 'ramme') ? maal : ramt(skaermTilVerden(k, tilSkaerm(e)));
+        }
+        if (til && til !== g.fra && alle[g.fra]) {
+          const id = nytId();
+          const pil: Pil = { type: 'pil', fra: g.fra, til };
+          saet(id, pil);
+          gemHistorik([{ id, foer: null, efter: pil }]);
+          setValgt(id);
+        }
+        setVaerktoej('vaelg');
+      } else if (g.t === 'ramme') {
+        setForhaand(null);
+        if (e) {
+          const slut = skaermTilVerden(k, tilSkaerm(e));
+          let r = rektangel(g.startV, slut);
+          if (r.b < 40 || r.h < 40) r = { x: g.startV.x - RAMME_STD.b / 2, y: g.startV.y - RAMME_STD.h / 2, ...RAMME_STD };
+          const id = nytId();
+          const ramme: Ramme = {
+            type: 'ramme',
+            x: klemKoord(r.x),
+            y: klemKoord(r.y),
+            b: Math.min(20_000, Math.max(40, afrund(r.b))),
+            h: Math.min(20_000, Math.max(40, afrund(r.h))),
+            titel: s.nyRamme,
+          };
+          saet(id, ramme);
+          setValgt(id);
+          setRedigering({ id, foer: null });
+        } else setVaerktoej('vaelg');
+      } else if (g.t === 'pen') {
+        gemHistorik(Object.entries(g.sidst).map(([id, el]) => ({ id, foer: null, efter: el })));
+      }
+    },
+    [gemHistorik, ramt, saet, s.nyRamme, tilSkaerm],
+  );
+
+  const paaNed = (e: RPointerEvent<HTMLDivElement>) => {
+    const maal = e.target as HTMLElement;
+    if (maal.closest('[data-kontrol]') || erTekstfelt(maal)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Ingen musekompatible events: fokus flyttes ikke, og intet markeres.
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+    if (st.current.redigering) {
+      afslutRedigering();
+      return;
+    }
+    const f = fladeRef.current;
+    try {
+      f?.setPointerCapture(e.pointerId);
+    } catch {
+      // Syntetiske events har ingen aktiv pointer; det er fint.
+    }
+    const p = tilSkaerm(e);
+    if (e.pointerType === 'touch') {
+      touch.current.set(e.pointerId, p);
+      if (touch.current.size >= 2) {
+        const g = gestus.current?.g;
+        if (g?.t === 'pen') {
+          for (const id of Object.keys(g.sidst)) slet(id);
+        } else if (g) afslutGestus(g, null);
+        gestus.current = { pointerId: -1, g: { t: 'knib' } };
+        return;
+      }
+    }
+    if (gestus.current) return;
+    const { kamera: k, elementer: alle, vaerktoej: v } = st.current;
+    const vp = skaermTilVerden(k, p);
+    const elId = maal.closest<HTMLElement>('[data-el]')?.dataset.el ?? null;
+    const el = elId ? alle[elId] : undefined;
+    let g: Gestus;
+    if (v === 'seddel') g = { t: 'seddel', startS: p };
+    else if (v === 'pil') {
+      const fra = el && (el.type === 'seddel' || el.type === 'ramme') ? (elId as string) : ramt(vp);
+      if (fra) {
+        g = { t: 'pil', fra };
+        setForhaand({ pil: { fra, til: vp } });
+      } else g = { t: 'panorer', sidst: p, startS: p, flyttet: false };
+    } else if (v === 'ramme' && FLAGS.rammer) {
+      g = { t: 'ramme', startV: vp };
+      setForhaand({ ramme: { a: vp, b: vp } });
+    } else if (v === 'pen' && FLAGS.pen) {
+      const id = nytId();
+      const { penFarve: farve, penTykkelse: tykkelse } = st.current;
+      const streg: Streg = { type: 'streg', punkter: [klemKoord(vp.x), klemKoord(vp.y)], farve, tykkelse };
+      saet(id, streg);
+      g = { t: 'pen', id, raa: [...streg.punkter], sidst: { [id]: streg }, farve, tykkelse };
+    } else if (elId && el) {
+      setValgt(elId);
+      const orig: Record<string, E> = { [elId]: el };
+      if (el.type === 'ramme') {
+        // Sedler, hvis midtpunkt ligger i rammen, flytter med.
+        for (const [sid, se] of Object.entries(alle))
+          if (se.type === 'seddel' && iBoks({ x: se.x + se.b / 2, y: se.y + se.h / 2 }, el)) orig[sid] = se;
+      }
+      g = { t: 'flyt', startS: p, orig, sidst: { ...orig }, flyttet: false, id: elId };
+    } else g = { t: 'panorer', sidst: p, startS: p, flyttet: false };
+    gestus.current = { pointerId: e.pointerId, g };
+  };
+
+  const paaFlyt = (e: RPointerEvent<HTMLDivElement>) => {
+    const p = tilSkaerm(e);
+    const k = st.current.kamera;
+    if (FLAGS.markoerer && rum.id && e.pointerType !== 'touch') {
+      const v = skaermTilVerden(k, p);
+      sendMarkoer(afrund(v.x), afrund(v.y));
+    }
+    const aktiv = gestus.current;
+    if (e.pointerType === 'touch' && touch.current.has(e.pointerId)) {
+      const foer = touch.current.get(e.pointerId) as Punkt;
+      if (aktiv?.g.t === 'knib' && touch.current.size >= 2) {
+        const [a, b] = [...touch.current.entries()];
+        if (a && b) {
+          const par = (q: [number, Punkt]): Punkt => (q[0] === e.pointerId ? p : q[1]);
+          const foerPar: [Punkt, Punkt] = [a[0] === e.pointerId ? foer : a[1], b[0] === e.pointerId ? foer : b[1]];
+          setKamera((kk) => knib(kk, foerPar, [par(a), par(b)]));
+        }
+      }
+      touch.current.set(e.pointerId, p);
+      if (aktiv?.g.t === 'knib') return;
+    }
+    if (!aktiv || aktiv.pointerId !== e.pointerId) return;
+    const g = aktiv.g;
+    if (g.t === 'panorer') {
+      if (!g.flyttet && Math.hypot(p.x - g.startS.x, p.y - g.startS.y) < FLYT_TAERSKEL) return;
+      g.flyttet = true;
+      const dx = p.x - g.sidst.x;
+      const dy = p.y - g.sidst.y;
+      g.sidst = p;
+      setKamera((kk) => panorer(kk, dx, dy));
+    } else if (g.t === 'flyt') {
+      if (!g.flyttet && Math.hypot(p.x - g.startS.x, p.y - g.startS.y) < FLYT_TAERSKEL) return;
+      g.flyttet = true;
+      const dx = (p.x - g.startS.x) / k.zoom;
+      const dy = (p.y - g.startS.y) / k.zoom;
+      for (const [id, el] of Object.entries(g.orig)) {
+        const ny = flyttet(el, dx, dy);
+        g.sidst[id] = ny;
+        saet(id, ny);
+      }
+    } else if (g.t === 'pil') {
+      setForhaand({ pil: { fra: g.fra, til: skaermTilVerden(k, p) } });
+    } else if (g.t === 'ramme') {
+      setForhaand({ ramme: { a: g.startV, b: skaermTilVerden(k, p) } });
+    } else if (g.t === 'pen') {
+      const v = skaermTilVerden(k, p);
+      const n = g.raa.length;
+      if (Math.hypot(v.x - (g.raa[n - 2] ?? 0), v.y - (g.raa[n - 1] ?? 0)) < 1.5 / k.zoom) return;
+      g.raa.push(klemKoord(v.x), klemKoord(v.y));
+      let punkter = forenkl(g.raa, 0.6 / k.zoom).map(afrund);
+      if (punkter.length > MAX_PUNKTER) {
+        // Lange streger deles op i flere elementer (et element er højst 64 KiB).
+        const sidsteX = g.raa[n - 2] ?? 0;
+        const sidsteY = g.raa[n - 1] ?? 0;
+        g.id = nytId();
+        g.raa = [sidsteX, sidsteY, klemKoord(v.x), klemKoord(v.y)];
+        punkter = [...g.raa];
+      }
+      const streg: Streg = { type: 'streg', punkter, farve: g.farve, tykkelse: g.tykkelse };
+      g.sidst[g.id] = streg;
+      saet(g.id, streg);
+    }
+  };
+
+  const paaOp = (e: RPointerEvent<HTMLDivElement>, annulleret = false) => {
+    if (e.pointerType === 'touch') {
+      touch.current.delete(e.pointerId);
+      if (gestus.current?.g.t === 'knib') {
+        if (touch.current.size === 0) gestus.current = null;
+        return;
+      }
+    }
+    const aktiv = gestus.current;
+    if (!aktiv || aktiv.pointerId !== e.pointerId) return;
+    gestus.current = null;
+    afslutGestus(aktiv.g, annulleret ? null : e);
+  };
+
+  // --- Deling og eksport ----------------------------------------------------------------------
   async function del() {
+    if (deler === 'ja') return;
     setDeler('ja');
     try {
       await rum.del();
@@ -70,87 +528,480 @@ export function Tool() {
     }
   }
 
+  async function eksporter(type: 'png' | 'pdf') {
+    setEksportFejl(false);
+    try {
+      if (type === 'png') await hentPng(elementer);
+      else await hentPdf(elementer);
+    } catch {
+      setEksportFejl(true);
+    }
+  }
+
+  // --- Tegning ------------------------------------------------------------------------------
+  const alle = Object.entries(elementer);
+  const rammer = alle.filter((a): a is [string, Ramme] => a[1].type === 'ramme');
+  const sedler = alle.filter((a): a is [string, Seddel] => a[1].type === 'seddel');
+  const streger = alle.filter((a): a is [string, Streg] => a[1].type === 'streg');
+  const pile = alle.filter((a): a is [string, Pil] => a[1].type === 'pil');
+  const valgtEl = valgt ? elementer[valgt] : undefined;
+  const verdenStil = { transform: `translate(${-kamera.x * kamera.zoom}px, ${-kamera.y * kamera.zoom}px) scale(${kamera.zoom})` };
+  const svgTransform = `matrix(${kamera.zoom} 0 0 ${kamera.zoom} ${-kamera.x * kamera.zoom} ${-kamera.y * kamera.zoom})`;
+  const gitter = 24 * kamera.zoom;
+  const markoerer = FLAGS.markoerer ? Object.entries(rum.markoerer).filter(([, m]) => Date.now() - m.set < MARKOER_SYNLIG_MS) : [];
+  const forhaandPil = forhaand?.pil ? elementBoks(elementer[forhaand.pil.fra]) : null;
+  const cursor = vaerktoej === 'vaelg' ? 'cursor-default' : 'cursor-crosshair';
+
   return (
-    <section aria-labelledby={`${id}-label`}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted" aria-live="polite">
-          {s.status[rum.status]}
-          {rum.id && rum.status === 'forbundet' ? ` · ${s.people(rum.antal)}` : ''}
-        </p>
-        {!rum.id && (
-          <button
-            type="button"
-            onClick={() => void del()}
-            disabled={deler === 'ja'}
-            className="min-h-11 rounded-md border border-line px-4 text-sm font-medium text-ink hover:bg-surface disabled:opacity-50"
-          >
-            {deler === 'ja' ? s.sharing : s.share}
-          </button>
+    <section
+      data-testid="tavle"
+      aria-label={s.tavle}
+      className="relative ml-[calc(50%-min(48vw,40rem))] flex h-[min(85dvh,800px)] w-[min(96vw,80rem)] flex-col gap-2"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Status status={rum.status} tekst={s.status[rum.status]} />
+        {FLAGS.markoerer && (
+          <span data-testid="deltagere" className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-muted" title={s.deltagere(rum.antal)}>
+            <IkonPerson />
+            <span aria-hidden="true" className="tabular-nums text-ink">
+              {rum.antal}
+            </span>
+            <span className="sr-only">{s.deltagere(rum.antal)}</span>
+          </span>
         )}
+        <div className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+          {!rum.id ? (
+            <button
+              type="button"
+              data-testid="opret-tavle"
+              onClick={() => void del()}
+              disabled={deler === 'ja'}
+              className="min-h-11 rounded-md bg-ink px-4 text-sm font-medium text-paper hover:opacity-90 disabled:opacity-60"
+            >
+              {deler === 'ja' ? s.deler : s.del}
+            </button>
+          ) : (
+            <>
+              <label htmlFor={`${uid}-link`} className="sr-only">
+                {s.link}
+              </label>
+              <input
+                id={`${uid}-link`}
+                data-testid="tavle-link"
+                readOnly
+                value={rum.link ?? ''}
+                onFocus={(e) => e.currentTarget.select()}
+                className="min-h-11 min-w-0 max-w-[28rem] flex-1 rounded-md border border-line bg-field px-3 text-sm text-ink"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const t = rum.link ?? '';
+                  void navigator.clipboard
+                    ?.writeText(t)
+                    .then(() => setKopieret(true))
+                    .catch(() => setKopieret(false));
+                }}
+                className="min-h-11 min-w-11 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface"
+              >
+                {kopieret ? s.kopieret : s.kopier}
+              </button>
+            </>
+          )}
+        </div>
       </div>
-      {deler === 'fejl' && (
-        <p role="alert" className="mt-2 text-sm text-ink">
-          {s.shareFailed}
+      {deler === 'fejl' && !rum.id && (
+        <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+          {s.delFejl}
         </p>
       )}
-      {rum.link && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label htmlFor={`${id}-link`} className="text-sm text-muted">
-            {s.link}
-          </label>
-          <input id={`${id}-link`} readOnly value={rum.link} className="min-w-0 flex-1 rounded-md border border-line bg-field px-3 py-2 text-sm text-ink" />
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard?.writeText(rum.link ?? '').then(() => setKopieret(true));
-            }}
-            className="min-h-11 rounded-md px-3 text-sm text-muted underline-offset-4 hover:text-ink hover:underline"
-          >
-            {kopieret ? s.copied : s.copy}
-          </button>
-        </div>
+      {eksportFejl && (
+        <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+          {s.eksportFejl}
+        </p>
       )}
 
-      <form
-        className="mt-6 flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const t = ny.trim().slice(0, 500);
-          if (!t) return;
-          rum.saet(nytId(), { type: 'seddel', tekst: t, farve: 'gul' });
-          setNy('');
+      <div role="toolbar" aria-label={s.vaerktoejer} className="flex flex-wrap items-center gap-1">
+        <div className="flex gap-1">
+          <Knap id="vaerktoej-vaelg" label={s.vaelg} aktiv={vaerktoej === 'vaelg'} onClick={() => vaelgVaerktoej('vaelg')}>
+            <IkonVaelg />
+          </Knap>
+          <Knap id="vaerktoej-seddel" label={s.seddel} aktiv={vaerktoej === 'seddel'} onClick={() => vaelgVaerktoej('seddel')}>
+            <IkonSeddel />
+          </Knap>
+          <Knap id="vaerktoej-pil" label={s.pil} aktiv={vaerktoej === 'pil'} onClick={() => vaelgVaerktoej('pil')}>
+            <IkonPil />
+          </Knap>
+          {FLAGS.rammer && (
+            <Knap id="vaerktoej-ramme" label={s.ramme} aktiv={vaerktoej === 'ramme'} onClick={() => vaelgVaerktoej('ramme')}>
+              <IkonRamme />
+            </Knap>
+          )}
+          {FLAGS.pen && (
+            <Knap id="vaerktoej-pen" label={s.pen} aktiv={vaerktoej === 'pen'} onClick={() => vaelgVaerktoej('pen')}>
+              <IkonPen />
+            </Knap>
+          )}
+        </div>
+        <Skille />
+        <div className="flex gap-1">
+          <Knap id="slet" label={s.slet} disabled={!valgtEl} onClick={() => valgt && sletElement(valgt)}>
+            <IkonSlet />
+          </Knap>
+          {FLAGS.fortryd && (
+            <>
+              <Knap id="fortryd" label={s.fortryd} disabled={!historik.current.kanFortryde} onClick={fortryd}>
+                <IkonFortryd />
+              </Knap>
+              <Knap id="gentag" label={s.gentag} disabled={!historik.current.kanGentage} onClick={gentag}>
+                <IkonGentag />
+              </Knap>
+            </>
+          )}
+        </div>
+        <Skille />
+        <div className="flex items-center gap-1">
+          <Knap id="zoom-ud" label={s.zoomUd} onClick={() => zoomKnap(1 / ZOOM_TRIN)}>
+            <IkonMinus />
+          </Knap>
+          <button
+            type="button"
+            data-testid="zoom"
+            onClick={zoom100}
+            title={s.nulstilZoom}
+            aria-label={`${s.zoom} ${Math.round(kamera.zoom * 100)} %. ${s.nulstilZoom}`}
+            className="min-h-11 min-w-16 rounded-md px-1 text-sm tabular-nums text-ink hover:bg-surface"
+          >
+            {Math.round(kamera.zoom * 100)} %
+          </button>
+          <Knap id="zoom-ind" label={s.zoomInd} onClick={() => zoomKnap(ZOOM_TRIN)}>
+            <IkonPlus />
+          </Knap>
+        </div>
+        <Skille />
+        <div className="flex gap-1">
+          <Knap id="hent-png" label={s.hentPng} onClick={() => void eksporter('png')}>
+            <IkonHent tekst="PNG" />
+          </Knap>
+          {FLAGS.pdf && (
+            <Knap id="hent-pdf" label={s.hentPdf} onClick={() => void eksporter('pdf')}>
+              <IkonHent tekst="PDF" />
+            </Knap>
+          )}
+        </div>
+      </div>
+
+      <div
+        ref={fladeRef}
+        data-testid="flade"
+        aria-label={s.flade}
+        aria-describedby={`${uid}-hjaelp`}
+        role="application"
+        onPointerDown={paaNed}
+        onPointerMove={paaFlyt}
+        onPointerUp={(e) => paaOp(e)}
+        onPointerCancel={(e) => paaOp(e, true)}
+        onContextMenu={(e) => e.preventDefault()}
+        className={`relative min-h-[400px] flex-1 touch-none select-none overflow-hidden rounded-lg border border-line ${cursor}`}
+        style={{
+          backgroundColor: FLADE,
+          backgroundImage: 'radial-gradient(circle, rgba(100,116,139,0.28) 1px, transparent 1.2px)',
+          backgroundSize: `${gitter}px ${gitter}px`,
+          backgroundPosition: `${-kamera.x * kamera.zoom}px ${-kamera.y * kamera.zoom}px`,
         }}
       >
-        <label id={`${id}-label`} htmlFor={`${id}-input`} className="sr-only">
-          {s.label}
-        </label>
-        <input
-          id={`${id}-input`}
-          value={ny}
-          maxLength={500}
-          onChange={(e) => setNy(e.target.value)}
-          placeholder={s.label}
-          className="min-w-0 flex-1 rounded-md border border-line bg-field px-4 py-3 text-base text-ink placeholder:text-muted focus-visible:border-ink"
-        />
-        <button type="submit" className="min-h-11 rounded-md bg-ink px-4 font-medium text-paper">
-          {s.add}
-        </button>
-      </form>
-
-      {sedler.length === 0 ? (
-        <p className="mt-6 text-muted">{s.empty}</p>
-      ) : (
-        <ul className="mt-6 grid gap-3 sm:grid-cols-2">
-          {sedler.map(([eid, el]) => (
-            <li key={eid} className={`flex items-start justify-between gap-3 rounded-md border border-line border-l-4 bg-surface px-4 py-3 ${FARVE_KLASSE[el.farve]}`}>
-              <p className="break-words text-ink">{el.tekst}</p>
-              <button type="button" aria-label={s.remove(el.tekst)} onClick={() => rum.slet(eid)} className="min-h-11 min-w-11 rounded-md text-muted hover:text-ink">
-                ×
-              </button>
-            </li>
+        <p id={`${uid}-hjaelp`} className="sr-only">
+          {s.hjaelp}
+        </p>
+        {/* Rammer bag alt andet. Kun titlen fanger klik, så man kan panorere inde i en ramme. */}
+        <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={verdenStil}>
+          {rammer.map(([id, r]) => (
+            <RammeVisning
+              key={id}
+              id={id}
+              r={r}
+              valgt={valgt === id}
+              redigerer={redigering?.id === id}
+              s={s}
+              onTitel={(titel) => saet(id, { ...r, titel })}
+              onFaerdig={afslutRedigering}
+            />
           ))}
-        </ul>
-      )}
+        </div>
+
+        <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+          <g transform={svgTransform}>
+            {streger.map(([id, st2]) => (
+              <g key={id} data-testid="streg" data-el={id} data-valgt={valgt === id ? 'true' : 'false'}>
+                <path d={stregSti(st2.punkter)} fill="none" stroke="transparent" strokeWidth={Math.max(st2.tykkelse, 14 / kamera.zoom)} strokeLinecap="round" strokeLinejoin="round" pointerEvents="stroke" />
+                {valgt === id && (
+                  <path d={stregSti(st2.punkter)} fill="none" stroke={VALGT} strokeOpacity={0.35} strokeWidth={st2.tykkelse + 8 / kamera.zoom} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
+                )}
+                <path d={stregSti(st2.punkter)} fill="none" stroke={STREG_FARVE[st2.farve]} strokeWidth={st2.tykkelse} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />
+              </g>
+            ))}
+            {pile.map(([id, p]) => {
+              const a = elementBoks(elementer[p.fra]);
+              const b = elementBoks(elementer[p.til]);
+              if (!a || !b) return null;
+              const { fra, til } = pilEnder(a, b);
+              const [h0, h1, h2] = pilHoved(fra, til);
+              const farve = valgt === id ? VALGT : PIL_FARVE;
+              return (
+                <g key={id} data-testid="pil" data-el={id} data-fra={p.fra} data-til={p.til} data-valgt={valgt === id ? 'true' : 'false'}>
+                  <line x1={fra.x} y1={fra.y} x2={til.x} y2={til.y} stroke="transparent" strokeWidth={14 / kamera.zoom} pointerEvents="stroke" />
+                  <line x1={fra.x} y1={fra.y} x2={til.x} y2={til.y} stroke={farve} strokeWidth={2.5} pointerEvents="none" />
+                  <polygon points={`${h0.x},${h0.y} ${h1.x},${h1.y} ${h2.x},${h2.y}`} fill={farve} pointerEvents="none" />
+                </g>
+              );
+            })}
+            {forhaandPil && forhaand?.pil && (
+              <line
+                x1={forhaandPil.x + forhaandPil.b / 2}
+                y1={forhaandPil.y + forhaandPil.h / 2}
+                x2={forhaand.pil.til.x}
+                y2={forhaand.pil.til.y}
+                stroke={VALGT}
+                strokeWidth={2 / kamera.zoom}
+                strokeDasharray={`${6 / kamera.zoom} ${4 / kamera.zoom}`}
+                pointerEvents="none"
+              />
+            )}
+            {forhaand?.ramme && (
+              <rect
+                {...(() => {
+                  const r = rektangel(forhaand.ramme.a, forhaand.ramme.b);
+                  return { x: r.x, y: r.y, width: r.b, height: r.h };
+                })()}
+                fill="rgba(37,99,235,0.06)"
+                stroke={VALGT}
+                strokeWidth={1.5 / kamera.zoom}
+                strokeDasharray={`${6 / kamera.zoom} ${4 / kamera.zoom}`}
+                pointerEvents="none"
+              />
+            )}
+          </g>
+        </svg>
+
+        <div className="absolute left-0 top-0 origin-top-left" style={verdenStil}>
+          {sedler.map(([id, sd]) => (
+            <SeddelVisning
+              key={id}
+              id={id}
+              sd={sd}
+              valgt={valgt === id}
+              redigerer={redigering?.id === id}
+              s={s}
+              onTekst={(tekst) => saet(id, { ...sd, tekst })}
+              onFaerdig={afslutRedigering}
+            />
+          ))}
+        </div>
+
+        {markoerer.map(([cid, m]) => {
+          const p = verdenTilSkaerm(kamera, m);
+          return (
+            <svg
+              key={cid}
+              data-testid="markoer"
+              aria-label={s.markoer}
+              role="img"
+              width="22"
+              height="22"
+              viewBox="0 0 22 22"
+              className="pointer-events-none absolute left-0 top-0 z-[5]"
+              style={{ transform: `translate(${p.x}px, ${p.y}px)`, color: deltagerFarve(cid) }}
+            >
+              <path d="M2 2l16 7-7 2-2 7z" fill="currentColor" stroke="white" strokeWidth="1.5" strokeLinejoin="round" />
+            </svg>
+          );
+        })}
+
+        {/* Kontekstlinje oven på fladens øverste kant: farver for pen eller valgt seddel. */}
+        {((vaerktoej === 'pen' && FLAGS.pen) || valgtEl?.type === 'seddel') && (
+          <div data-kontrol="" className="absolute left-2 top-2 z-10 flex flex-wrap gap-1 rounded-lg border border-line bg-paper/95 p-1 shadow-sm">
+            {vaerktoej === 'pen' && FLAGS.pen ? (
+              <>
+                <div role="group" aria-label={s.penFarve} className="flex gap-1">
+                  {STREG_FARVER.map((f) => (
+                    <FarveKnap key={f} label={s.stregFarver[f]} farve={STREG_FARVE[f]} aktiv={penFarve === f} onClick={() => setPenFarve(f)} />
+                  ))}
+                </div>
+                <div role="group" aria-label={s.tykkelse(penTykkelse)} className="flex gap-1">
+                  {TYKKELSER.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      aria-label={s.tykkelse(t)}
+                      title={s.tykkelse(t)}
+                      aria-pressed={penTykkelse === t}
+                      onClick={() => setPenTykkelse(t)}
+                      className="inline-flex size-11 items-center justify-center rounded-md text-ink hover:bg-surface aria-pressed:bg-surface aria-pressed:ring-2 aria-pressed:ring-ink"
+                    >
+                      <span className="block w-6 rounded-full bg-current" style={{ height: t }} />
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : valgtEl?.type === 'seddel' && valgt ? (
+              <div role="group" aria-label={s.seddelFarve} className="flex gap-1">
+                {SEDDEL_FARVER.map((f) => (
+                  <FarveKnap
+                    key={f}
+                    label={s.seddelFarver[f]}
+                    farve={SEDDEL_FYLD[f]}
+                    aktiv={valgtEl.farve === f}
+                    onClick={() => {
+                      const ny: Seddel = { ...valgtEl, farve: f as SeddelFarve };
+                      saet(valgt, ny);
+                      gemHistorik([{ id: valgt, foer: valgtEl, efter: ny }]);
+                    }}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
     </section>
+  );
+}
+
+function Status({ status, tekst }: { status: RumStatus; tekst: string }) {
+  const prik: Record<RumStatus, string> = {
+    lokal: 'bg-muted',
+    forbinder: 'bg-lamp animate-pulse',
+    forbundet: 'bg-[#16a34a]',
+    afbrudt: 'bg-[#dc2626]',
+    fuldt: 'bg-[#dc2626]',
+  };
+  return (
+    <p
+      data-testid="forbindelse"
+      data-status={status}
+      aria-live="polite"
+      className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink"
+    >
+      <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${prik[status]}`} />
+      {tekst}
+    </p>
+  );
+}
+
+function Skille() {
+  return <span aria-hidden="true" className="mx-0.5 hidden h-6 w-px bg-line sm:block" />;
+}
+
+function Knap(props: { id: string; label: string; aktiv?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      data-testid={props.id}
+      aria-label={props.label}
+      title={props.label}
+      {...(props.aktiv !== undefined ? { 'aria-pressed': props.aktiv } : {})}
+      disabled={props.disabled ?? false}
+      onClick={props.onClick}
+      className="inline-flex size-11 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-35 disabled:hover:bg-transparent aria-pressed:bg-ink aria-pressed:text-paper"
+    >
+      {props.children}
+    </button>
+  );
+}
+
+function FarveKnap({ label, farve, aktiv, onClick }: { label: string; farve: string; aktiv: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={aktiv}
+      onClick={onClick}
+      className="inline-flex size-11 items-center justify-center rounded-md hover:bg-surface aria-pressed:ring-2 aria-pressed:ring-ink"
+    >
+      <span className="block size-6 rounded-full border border-black/20" style={{ backgroundColor: farve }} />
+    </button>
+  );
+}
+
+function SeddelVisning(props: { id: string; sd: Seddel; valgt: boolean; redigerer: boolean; s: Tekster; onTekst: (t: string) => void; onFaerdig: () => void }) {
+  const { id, sd, valgt, redigerer, s } = props;
+  return (
+    <div
+      data-testid="seddel"
+      data-id={id}
+      data-el={id}
+      data-valgt={valgt ? 'true' : 'false'}
+      className={`absolute flex flex-col rounded-sm shadow-[2px_3px_0_rgba(15,23,42,0.12)] ${valgt ? 'outline-2 outline-offset-2 outline-[#2563eb] outline-solid' : ''}`}
+      style={{ left: sd.x, top: sd.y, width: sd.b, height: sd.h, backgroundColor: SEDDEL_FYLD[sd.farve], color: BLAEK }}
+    >
+      {redigerer ? (
+        <textarea
+          data-testid="seddel-tekst"
+          aria-label={s.seddelTekst}
+          autoFocus
+          maxLength={2000}
+          value={sd.tekst}
+          onChange={(e) => props.onTekst(e.target.value)}
+          onFocus={(e) => {
+            const n = e.currentTarget.value.length;
+            e.currentTarget.setSelectionRange(n, n);
+          }}
+          onBlur={props.onFaerdig}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              props.onFaerdig();
+            }
+          }}
+          className="h-full w-full resize-none select-text bg-transparent p-3 text-base leading-snug outline-none"
+          style={{ color: BLAEK }}
+        />
+      ) : (
+        <p className="h-full overflow-hidden p-3 text-base leading-snug break-words whitespace-pre-wrap">{sd.tekst}</p>
+      )}
+    </div>
+  );
+}
+
+function RammeVisning(props: { id: string; r: Ramme; valgt: boolean; redigerer: boolean; s: Tekster; onTitel: (t: string) => void; onFaerdig: () => void }) {
+  const { id, r, valgt, redigerer, s } = props;
+  return (
+    <div
+      data-testid="ramme"
+      data-id={id}
+      data-valgt={valgt ? 'true' : 'false'}
+      className={`absolute rounded-md border-2 ${valgt ? 'border-[#2563eb]' : 'border-[#64748b]'}`}
+      style={{ left: r.x, top: r.y, width: r.b, height: r.h, backgroundColor: 'rgba(148,163,184,0.12)' }}
+    >
+      <div data-el={id} className="pointer-events-auto flex items-center px-2" style={{ height: RAMME_TITEL_H, color: BLAEK }}>
+        {redigerer ? (
+          <input
+            data-testid="ramme-titel-felt"
+            aria-label={s.rammeTitel}
+            autoFocus
+            maxLength={200}
+            value={r.titel}
+            onChange={(e) => props.onTitel(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={props.onFaerdig}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' || e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                props.onFaerdig();
+              }
+            }}
+            className="w-full min-w-0 rounded-sm bg-white/70 px-1 text-lg font-semibold outline-none"
+            style={{ color: BLAEK }}
+          />
+        ) : (
+          <span data-testid="ramme-titel" className="truncate text-lg font-semibold">
+            {r.titel}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
