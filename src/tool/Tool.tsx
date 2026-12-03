@@ -146,7 +146,9 @@ export function Tool() {
   // ender ikke findes længere (fx slettet af en anden samtidig), ryddes op i stedet for at
   // ligge usynligt i rummet.
   const { elementer, haengende } = useMemo(() => {
-    const ud: Record<string, E> = {};
+    // Uden prototype: et id som "__proto__" eller "constructor" er gyldigt og må ikke ramme
+    // Object.prototype (så forsvinder elementet eller en pil peger på noget, der ikke findes).
+    const ud = Object.create(null) as Record<string, E>;
     const haeng: string[] = [];
     for (const [id, el] of Object.entries(rum.elementer)) if (validerElement(el)) ud[id] = el;
     const kanForbindes = (id: string) => {
@@ -158,7 +160,7 @@ export function Tool() {
         delete ud[id];
         // Kun pile, hvis ende er væk, ryddes op; peger den på et element, der ikke kan vises
         // her, skjules pilen blot, så den ikke slettes for andre.
-        if (!(el.fra in rum.elementer) || !(el.til in rum.elementer)) haeng.push(id);
+        if (!Object.hasOwn(rum.elementer, el.fra) || !Object.hasOwn(rum.elementer, el.til)) haeng.push(id);
       }
     return { elementer: ud, haengende: haeng };
   }, [rum.elementer]);
@@ -236,9 +238,9 @@ export function Tool() {
   const haengendeNoegle = [...haengende].sort().join(',');
   const rumStatus = rum.status;
   useEffect(() => {
-    // Kun når rummets tilstand er kendt: under forbindelse eller afbrydelse kan en pils ende
-    // være på vej og må ikke slettes for de andre.
-    if (haengendeNoegle === '' || rumStatus === 'forbinder' || rumStatus === 'afbrudt') return;
+    // Kun når rummets tilstand er kendt (forbundet eller rent lokal tavle): under forbindelse,
+    // afbrydelse eller et fuldt rum kan en pils ende være på vej og må ikke slettes for de andre.
+    if (haengendeNoegle === '' || (rumStatus !== 'forbundet' && rumStatus !== 'lokal')) return;
     const t = setTimeout(() => {
       for (const id of haengendeRef.current) if (haengendeNoegle.split(',').includes(id)) slet(id);
     }, 3_000);
