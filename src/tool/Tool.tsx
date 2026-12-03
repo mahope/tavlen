@@ -156,7 +156,9 @@ export function Tool() {
     for (const [id, el] of Object.entries(ud))
       if (el.type === 'pil' && (!kanForbindes(el.fra) || !kanForbindes(el.til))) {
         delete ud[id];
-        haeng.push(id);
+        // Kun pile, hvis ende er væk, ryddes op; peger den på et element, der ikke kan vises
+        // her, skjules pilen blot, så den ikke slettes for andre.
+        if (!(el.fra in rum.elementer) || !(el.til in rum.elementer)) haeng.push(id);
       }
     return { elementer: ud, haengende: haeng };
   }, [rum.elementer]);
@@ -189,8 +191,6 @@ export function Tool() {
 
   const { slet, sendMarkoer } = rum;
   const rumSaet = rum.saet;
-  const rumIdRef = useRef(rum.id);
-  rumIdRef.current = rum.id;
   const rumElementer = useRef(rum.elementer);
   rumElementer.current = rum.elementer;
 
@@ -208,7 +208,8 @@ export function Tool() {
       const ny = !(id in rumElementer.current);
       if (
         b + BESKED_OMKOST > MAX_BESKED_BYTES ||
-        (rumIdRef.current && ((ny && f.antal >= MAX_ELEMENTER_PR_RUM) || f.ialt - gammel + b > MAX_RUM_BYTES))
+        (ny && f.antal >= MAX_ELEMENTER_PR_RUM) ||
+        f.ialt - gammel + b > MAX_RUM_BYTES
       ) {
         setFuld(true);
         return false;
@@ -225,10 +226,19 @@ export function Tool() {
     return () => clearTimeout(t);
   }, [fuld]);
 
-  // Hængende pile slettes (af den, der ser dem; at slette to gange er ufarligt).
+  // Hængende pile slettes (af den, der ser dem; at slette to gange er ufarligt), men først når de
+  // har hængt et stykke tid: en pil kan ankomme før den seddel, den peger på (fx når ventende
+  // ændringer sendes efter en afbrydelse), og må ikke slettes i mellemtiden.
+  const haengendeRef = useRef(haengende);
+  haengendeRef.current = haengende;
+  const rumStatus = rum.status;
   useEffect(() => {
-    for (const id of haengende) slet(id);
-  }, [haengende, slet]);
+    if (haengende.length === 0 || rumStatus === 'forbinder') return;
+    const t = setTimeout(() => {
+      for (const id of haengendeRef.current) slet(id);
+    }, 3_000);
+    return () => clearTimeout(t);
+  }, [haengende, slet, rumStatus]);
 
   // --- Kamera ---------------------------------------------------------------------------
   const fladeMidte = useCallback((): Punkt => {
