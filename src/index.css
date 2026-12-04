@@ -91,6 +91,40 @@
     text-decoration-thickness: 2px;
   }
 
+  /* Tavlens sedler: papir med en svag limkant øverst og en skygge, der løfter hjørnet en smule. */
+  .seddel {
+    background-image: linear-gradient(to bottom, rgb(15 23 42 / 0.05), transparent 14px);
+    box-shadow:
+      0 1px 1px rgb(15 23 42 / 0.08),
+      0 4px 10px -4px rgb(15 23 42 / 0.22);
+  }
+
+  /* Bevægelse kun som svar på det, man gør, og kun når systemet ikke har bedt om mindre. */
+  @media (prefers-reduced-motion: no-preference) {
+    .seddel {
+      animation: tavle-ind 140ms ease-out;
+    }
+    .tavle-hint {
+      animation: tavle-op 180ms ease-out;
+    }
+    .tavle-tom {
+      animation: tavle-ind 240ms ease-out;
+    }
+  }
+
+  @keyframes tavle-ind {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes tavle-op {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
   /* Skifteseddel: perforeret overkant, som en afrevet seddel fra nattevagten. */
   .slip {
     position: relative;

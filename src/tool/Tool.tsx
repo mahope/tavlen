@@ -70,6 +70,8 @@ const PEN_SEGMENT = Math.min(MAX_PUNKTER, 1_200);
 /** Plads til beskedens indpakning ({"t":"saet","id":…,"el":…}) oven i elementets JSON. */
 const BESKED_OMKOST = 128;
 const SEDDEL_TRIN = 10;
+/** Mindste og største størrelse pr. type (SPEC.md 2.1). */
+const STOERRELSE = { seddel: { min: 40, max: 4_000 }, ramme: { min: 40, max: 20_000 } } as const;
 
 const tekstKoder = new TextEncoder();
 const utf8Bytes = (s: string) => tekstKoder.encode(s).length;
@@ -81,6 +83,7 @@ type Gestus =
   | { t: 'pil'; fra: string }
   | { t: 'ramme'; startV: Punkt }
   | { t: 'pen'; id: string; raa: number[]; sidst: Record<string, Streg>; farve: StregFarve; tykkelse: Tykkelse }
+  | { t: 'skaler'; id: string; startS: Punkt; orig: Seddel | Ramme; sidst: Seddel | Ramme | null; flyttet: boolean }
   | { t: 'knib' };
 
 interface Redigering {
@@ -485,6 +488,9 @@ export function Tool() {
         } else setVaerktoej('vaelg');
       } else if (g.t === 'pen') {
         gemHistorik(Object.entries(g.sidst).map(([id, el]) => ({ id, foer: null, efter: el })));
+      } else if (g.t === 'skaler') {
+        // Før = det samme element med den gamle størrelse (andres samtidige ændringer bevares).
+        if (g.flyttet && g.sidst) gemHistorik([{ id: g.id, foer: { ...g.sidst, b: g.orig.b, h: g.orig.h }, efter: g.sidst }]);
       }
     },
     [gemHistorik, ramt, saet, s.nyRamme, tilSkaerm],
@@ -524,8 +530,12 @@ export function Tool() {
     const vp = skaermTilVerden(k, p);
     const elId = maal.closest<HTMLElement>('[data-el]')?.dataset.el ?? null;
     const el = elId ? alle[elId] : undefined;
+    const hId = maal.closest<HTMLElement>('[data-haandtag]')?.dataset.haandtag ?? null;
+    const hEl = hId ? alle[hId] : undefined;
     let g: Gestus;
-    if (v === 'seddel') g = { t: 'seddel', startS: p };
+    if (v === 'vaelg' && hId && hEl && (hEl.type === 'seddel' || hEl.type === 'ramme'))
+      g = { t: 'skaler', id: hId, startS: p, orig: hEl, sidst: null, flyttet: false };
+    else if (v === 'seddel') g = { t: 'seddel', startS: p };
     else if (v === 'pil') {
       const fra = el && (el.type === 'seddel' || el.type === 'ramme') ? (elId as string) : ramt(vp);
       if (fra) {
@@ -605,6 +615,15 @@ export function Tool() {
             : flyttet(el, dx, dy);
         if (saet(id, ny)) g.sidst[id] = ny;
       }
+    } else if (g.t === 'skaler') {
+      if (!g.flyttet && Math.hypot(p.x - g.startS.x, p.y - g.startS.y) < FLYT_TAERSKEL) return;
+      g.flyttet = true;
+      const aktuel = st.current.elementer[g.id];
+      if (!aktuel || aktuel.type !== g.orig.type || (aktuel.type !== 'seddel' && aktuel.type !== 'ramme')) return;
+      const graense = STOERRELSE[aktuel.type];
+      const klem = (v: number) => Math.min(graense.max, Math.max(graense.min, afrund(v)));
+      const ny = { ...aktuel, b: klem(g.orig.b + (p.x - g.startS.x) / k.zoom), h: klem(g.orig.h + (p.y - g.startS.y) / k.zoom) };
+      if (saet(g.id, ny)) g.sidst = ny;
     } else if (g.t === 'pil') {
       setForhaand({ pil: { fra: g.fra, til: skaermTilVerden(k, p) } });
     } else if (g.t === 'ramme') {
@@ -857,6 +876,8 @@ export function Tool() {
               valgt={valgt === id}
               redigerer={redigering?.id === id}
               s={s}
+              zoom={kamera.zoom}
+              haandtag={valgt === id && vaerktoej === 'vaelg' && redigering?.id !== id}
               onTitel={(titel) => saet(id, { ...r, titel })}
               onFaerdig={afslutRedigering}
             />
@@ -927,6 +948,8 @@ export function Tool() {
               redigerer={redigering?.id === id}
               s={s}
               hjaelpId={`${uid}-seddelhjaelp`}
+              zoom={kamera.zoom}
+              vaelgVaerktoej={vaerktoej === 'vaelg'}
               onTekst={(tekst, h) => saet(id, { ...sd, tekst, h: Math.max(sd.h, Math.min(4_000, h)) })}
               onFaerdig={afslutRedigering}
               onVaelg={() => setValgt(id)}
@@ -1112,6 +1135,8 @@ function SeddelVisning(props: {
   onRediger: () => void;
   onFlyt: (dx: number, dy: number) => void;
   hjaelpId: string;
+  zoom: number;
+  vaelgVaerktoej: boolean;
 }) {
   const { id, sd, valgt, redigerer, s, hjaelpId } = props;
   return (
@@ -1152,9 +1177,11 @@ function SeddelVisning(props: {
               }
             }
       }
-      className={`absolute flex flex-col rounded-sm shadow-[2px_3px_0_rgba(15,23,42,0.12)] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8] focus-visible:outline-solid ${valgt ? 'outline-2 outline-offset-2 outline-[#2563eb] outline-solid' : ''}`}
+      className={`seddel absolute flex flex-col rounded-[3px] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8] focus-visible:outline-solid ${props.vaelgVaerktoej && !redigerer ? 'cursor-grab active:cursor-grabbing' : ''} ${valgt ? 'outline-2 outline-offset-[3px] outline-[#2563eb] outline-solid' : ''}`}
       style={{ left: sd.x, top: sd.y, width: sd.b, height: sd.h, backgroundColor: SEDDEL_FYLD[sd.farve], color: BLAEK }}
+      title={redigerer ? undefined : s.redigerTip}
     >
+      {valgt && props.vaelgVaerktoej && !redigerer && <Haandtag id={id} zoom={props.zoom} label={s.skaler} />}
       {redigerer ? (
         <textarea
           data-testid="seddel-tekst"
@@ -1192,7 +1219,37 @@ function SeddelVisning(props: {
   );
 }
 
-function RammeVisning(props: { id: string; r: Ramme; valgt: boolean; redigerer: boolean; s: Tekster; onTitel: (t: string) => void; onFaerdig: () => void }) {
+/**
+ * Håndtaget i det valgte elements nederste højre hjørne: træk for at ændre størrelsen.
+ * Det har samme størrelse på skærmen uanset zoom, og trykfladen er 28 px (synligt 12 px).
+ * Gestussen håndteres af fladen (data-haandtag), så mus, pen og finger virker ens.
+ */
+function Haandtag({ id, zoom, label }: { id: string; zoom: number; label: string }) {
+  return (
+    <div
+      data-testid="haandtag"
+      data-haandtag={id}
+      aria-hidden="true"
+      title={label}
+      className="pointer-events-auto absolute bottom-0 right-0 z-[1] flex size-7 cursor-nwse-resize items-center justify-center"
+      style={{ transform: `translate(50%, 50%) scale(${1 / zoom})` }}
+    >
+      <span className="block size-3 rounded-[3px] border-2 border-[#2563eb] bg-white shadow-sm" />
+    </div>
+  );
+}
+
+function RammeVisning(props: {
+  id: string;
+  r: Ramme;
+  valgt: boolean;
+  redigerer: boolean;
+  s: Tekster;
+  zoom: number;
+  haandtag: boolean;
+  onTitel: (t: string) => void;
+  onFaerdig: () => void;
+}) {
   const { id, r, valgt, redigerer, s } = props;
   return (
     <div
@@ -1202,6 +1259,7 @@ function RammeVisning(props: { id: string; r: Ramme; valgt: boolean; redigerer: 
       className={`absolute rounded-md border-2 ${valgt ? 'border-[#2563eb]' : 'border-[#64748b]'}`}
       style={{ left: r.x, top: r.y, width: r.b, height: r.h, backgroundColor: 'rgba(148,163,184,0.12)' }}
     >
+      {props.haandtag && <Haandtag id={id} zoom={props.zoom} label={s.skaler} />}
       <div data-el={id} className="pointer-events-auto flex items-center px-2" style={{ height: RAMME_TITEL_H, color: BLAEK }}>
         {redigerer ? (
           <input
