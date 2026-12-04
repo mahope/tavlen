@@ -750,8 +750,9 @@ export function Tool() {
         </p>
       )}
 
-      <div role="toolbar" aria-label={s.vaerktoejer} className="flex flex-wrap items-center gap-1">
-        <div className="flex gap-1">
+      {/* Grupperne brydes som helhed, så værktøjslinjen fylder to rækker på en mobil (390 px) og én på desktop. */}
+      <div role="toolbar" aria-label={s.vaerktoejer} className="flex flex-wrap items-center gap-2">
+        <Gruppe>
           <Knap id="vaerktoej-vaelg" label={s.vaelg} aktiv={vaerktoej === 'vaelg'} onClick={() => vaelgVaerktoej('vaelg')}>
             <IkonVaelg />
           </Knap>
@@ -771,25 +772,23 @@ export function Tool() {
               <IkonPen />
             </Knap>
           )}
-        </div>
-        <Skille />
-        <div className="flex gap-1">
+        </Gruppe>
+        <Gruppe>
           <Knap id="slet" label={s.slet} disabled={!valgtEl} onClick={() => valgt && sletElement(valgt)}>
             <IkonSlet />
           </Knap>
-          {FLAGS.fortryd && (
-            <>
-              <Knap id="fortryd" label={s.fortryd} disabled={!historik.current.kanFortryde} onClick={fortryd}>
-                <IkonFortryd />
-              </Knap>
-              <Knap id="gentag" label={s.gentag} disabled={!historik.current.kanGentage} onClick={gentag}>
-                <IkonGentag />
-              </Knap>
-            </>
-          )}
-        </div>
-        <Skille />
-        <div className="flex items-center gap-1">
+        </Gruppe>
+        {FLAGS.fortryd && (
+          <Gruppe>
+            <Knap id="fortryd" label={s.fortryd} disabled={!historik.current.kanFortryde} onClick={fortryd}>
+              <IkonFortryd />
+            </Knap>
+            <Knap id="gentag" label={s.gentag} disabled={!historik.current.kanGentage} onClick={gentag}>
+              <IkonGentag />
+            </Knap>
+          </Gruppe>
+        )}
+        <Gruppe>
           <Knap id="zoom-ud" label={s.zoomUd} onClick={() => zoomKnap(1 / ZOOM_TRIN)}>
             <IkonMinus />
           </Knap>
@@ -799,16 +798,15 @@ export function Tool() {
             onClick={zoom100}
             title={s.nulstilZoom}
             aria-label={`${s.zoom} ${Math.round(kamera.zoom * 100)} %. ${s.nulstilZoom}`}
-            className="min-h-11 min-w-16 rounded-md px-1 text-sm tabular-nums text-ink hover:bg-surface"
+            className="min-h-11 min-w-16 rounded-[10px] px-1 text-sm font-medium tabular-nums text-ink transition-colors hover:bg-paper focus-visible:outline-offset-[-3px]"
           >
             {Math.round(kamera.zoom * 100)} %
           </button>
           <Knap id="zoom-ind" label={s.zoomInd} onClick={() => zoomKnap(ZOOM_TRIN)}>
             <IkonPlus />
           </Knap>
-        </div>
-        <Skille />
-        <div className="flex gap-1">
+        </Gruppe>
+        <Gruppe>
           <Knap id="hent-png" label={s.hentPng} onClick={() => void eksporter('png')}>
             <IkonHent tekst="PNG" />
           </Knap>
@@ -817,7 +815,7 @@ export function Tool() {
               <IkonHent tekst="PDF" />
             </Knap>
           )}
-        </div>
+        </Gruppe>
       </div>
 
       <div
@@ -964,7 +962,7 @@ export function Tool() {
 
         {/* Kontekstlinje oven på fladens øverste kant: farver for pen eller valgt seddel. */}
         {((vaerktoej === 'pen' && FLAGS.pen) || valgtEl?.type === 'seddel') && (
-          <div data-kontrol="" className="absolute left-2 top-2 z-10 flex flex-wrap gap-1 rounded-lg border border-line bg-paper/95 p-1 shadow-sm">
+          <div data-kontrol="" className="absolute left-2 top-2 z-10 flex flex-wrap gap-1 rounded-xl [&_:focus-visible]:outline-[#1e293b] [&_:focus-visible]:outline-offset-[-3px] border border-[#cbd5e1] bg-white/95 p-0.5 shadow-md">
             {vaerktoej === 'pen' && FLAGS.pen ? (
               <>
                 <div role="group" aria-label={s.penFarve} className="flex gap-1">
@@ -981,7 +979,7 @@ export function Tool() {
                       title={s.tykkelse(t)}
                       aria-pressed={penTykkelse === t}
                       onClick={() => setPenTykkelse(t)}
-                      className="inline-flex size-11 items-center justify-center rounded-md text-ink hover:bg-surface aria-pressed:bg-surface aria-pressed:ring-2 aria-pressed:ring-ink"
+                      className="inline-flex size-11 items-center justify-center rounded-[10px] text-[#1e293b] hover:bg-[#f1f5f9] aria-pressed:bg-[#e2e8f0] aria-pressed:ring-2 aria-pressed:ring-[#1e293b]"
                     >
                       <span className="block w-6 rounded-full bg-current" style={{ height: t }} />
                     </button>
@@ -1032,8 +1030,9 @@ function Status({ status, tekst }: { status: RumStatus; tekst: string }) {
   );
 }
 
-function Skille() {
-  return <span aria-hidden="true" className="mx-0.5 hidden h-6 w-px bg-line sm:block" />;
+/** En bakke med knapper, der hører sammen (værktøjer, slet, historik, zoom, eksport). */
+function Gruppe({ children }: { children: ReactNode }) {
+  return <div className="flex items-center rounded-xl border border-line bg-surface p-0.5">{children}</div>;
 }
 
 function Knap(props: { id: string; label: string; aktiv?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
@@ -1046,7 +1045,7 @@ function Knap(props: { id: string; label: string; aktiv?: boolean; disabled?: bo
       {...(props.aktiv !== undefined ? { 'aria-pressed': props.aktiv } : {})}
       disabled={props.disabled ?? false}
       onClick={props.onClick}
-      className="inline-flex size-11 items-center justify-center rounded-md text-ink hover:bg-surface disabled:opacity-35 disabled:hover:bg-transparent aria-pressed:bg-ink aria-pressed:text-paper"
+      className="inline-flex size-11 items-center justify-center rounded-[10px] text-ink transition-colors duration-150 hover:bg-paper active:bg-paper/60 disabled:opacity-35 disabled:hover:bg-transparent aria-pressed:bg-ink aria-pressed:text-paper aria-pressed:hover:bg-ink focus-visible:outline-offset-[-3px] aria-pressed:focus-visible:outline-paper"
     >
       {props.children}
     </button>
@@ -1061,9 +1060,9 @@ function FarveKnap({ label, farve, aktiv, onClick }: { label: string; farve: str
       title={label}
       aria-pressed={aktiv}
       onClick={onClick}
-      className="inline-flex size-11 items-center justify-center rounded-md hover:bg-surface aria-pressed:ring-2 aria-pressed:ring-ink"
+      className="inline-flex size-11 items-center justify-center rounded-[10px] hover:bg-[#f1f5f9] aria-pressed:bg-[#e2e8f0] aria-pressed:ring-2 aria-pressed:ring-[#1e293b]"
     >
-      <span className="block size-6 rounded-full border border-black/20" style={{ backgroundColor: farve }} />
+      <span className="block size-6 rounded-full border border-black/25" style={{ backgroundColor: farve }} />
     </button>
   );
 }

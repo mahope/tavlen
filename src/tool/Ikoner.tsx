@@ -68,13 +68,13 @@ export const IkonMinus = () => (
   </Ikon>
 );
 export const IkonHent = ({ tekst }: { tekst: string }) => (
-  <span className="flex flex-col items-center leading-none">
-    <Ikon>
-      <path d="M12 4v10" />
+  <span className="flex flex-col items-center gap-px leading-none">
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3v12" />
       <path d="M7 10l5 5 5-5" />
-      <path d="M5 20h14" />
-    </Ikon>
-    <span className="mt-0.5 text-[0.6rem] font-semibold tracking-wide">{tekst}</span>
+      <path d="M5 21h14" />
+    </svg>
+    <span className="text-xs font-semibold">{tekst}</span>
   </span>
 );
 export const IkonPerson = () => (
