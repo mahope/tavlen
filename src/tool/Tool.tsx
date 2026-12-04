@@ -379,7 +379,9 @@ export function Tool() {
     const r = reserveRef.current;
     const b = Math.max(1, f.clientWidth - r.venstre - r.hoejre);
     const h = Math.max(1, f.clientHeight - r.top - r.bund);
-    const k = kameraForBoks(g, b, h);
+    let k = kameraForBoks(g, b, h);
+    // Højst 100 %: få sedler bliver ikke kæmpestore, de lægges bare midt på fladen.
+    if (k.zoom > 1) k = { zoom: 1, x: g.x + g.b / 2 - b / 2, y: g.y + g.h / 2 - h / 2 };
     setKamera({ zoom: k.zoom, x: k.x - r.venstre / k.zoom, y: k.y - r.top / k.zoom });
   }, []);
 
