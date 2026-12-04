@@ -4,6 +4,20 @@ Formatet følger [Keep a Changelog](https://keepachangelog.com/da/1.1.0/).
 
 ## [Ikke udgivet]
 
+### Tilføjet
+
+- Håndtag i den valgte seddels eller rammes nederste højre hjørne: træk for at ændre størrelsen (mus, pen og finger). Kan fortrydes.
+- En tom tavle viser en kort hjælp som en stiplet pladsholder-seddel. Den fanger ingen klik og forsvinder med det første element eller med et andet værktøj.
+- Det valgte værktøj (seddel, pil, ramme, pen) fortæller nederst på tavlen, hvad man gør med det.
+
+### Ændret
+
+- Værktøjslinjen er samlet i grupper (værktøjer, slet, fortryd/gentag, zoom, eksport). På en mobil fylder den to rækker i stedet for tre.
+- PNG/PDF-teksten på eksportknapperne er nu 12 px i stedet for 9,6 px.
+- Farve- og tykkelseslinjen oven på tavlen er altid lys, ligesom tavlen. I mørk tilstand var den sorte pen før næsten usynlig.
+- Fokusringen i værktøjslinjen ligger inden i knappen, så den ikke dækker nabo-knapperne.
+- Sedlerne har en svag limkant og en blødere skygge, viser en greb-markør i Vælg og toner ind, når de oprettes. Ingen animation ved `prefers-reduced-motion: reduce`.
+
 ### Rettet
 
 - Accepttesten "T0-4: panorering flytter indholdet dx, dy pixels uden grænse" forventede det forkerte fortegn efter 1.000 panoreringer med (-5000, 5000). SPEC.md 2.2 siger, at `panorer(k, dx, dy)` flytter indholdet dx, dy skærm-pixels, og testens egen første del kræver det samme (+30/-70 giver +30/-70). Den forventede værdi er nu `-5 000 000` i x og `+5 000 000` i y. Kun fortegnet i testen er rettet; `panorer` er uændret.

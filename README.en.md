@@ -6,9 +6,10 @@ Dansk: se [README.md](README.md).
 
 ## Features
 
-- Sticky notes with text: create, move (mouse or finger), edit (double-click) and delete.
+- Sticky notes with text: create, move (mouse or finger), edit (double-click), resize (drag the corner handle) and delete.
+- An empty board shows a short guide that disappears with the first element, and the active tool explains itself at the bottom of the board.
 - Arrows between notes that follow when a note is moved.
-- Frames with a title that group notes.
+- Frames with a title that group notes (also resizable with the corner handle).
 - Freehand pen in several colours and thicknesses.
 - Pan and zoom (10%–400%) with mouse, touchpad and two fingers.
 - Realtime: changes show up for others within a second; cursors with a colour per participant and a participant count.

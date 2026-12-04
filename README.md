@@ -6,9 +6,10 @@ English: see [README.en.md](README.en.md).
 
 ## Funktioner
 
-- Sedler med tekst: opret, flyt (mus eller finger), ret (dobbeltklik) og slet.
+- Sedler med tekst: opret, flyt (mus eller finger), ret (dobbeltklik), skift størrelse (træk i håndtaget i hjørnet) og slet.
+- En tom tavle viser en kort hjælp, der forsvinder med det første element, og det valgte værktøj fortæller nederst på tavlen, hvad det gør.
 - Pile mellem sedler, som følger med, når en seddel flyttes.
-- Rammer med overskrift, der samler sedler i en gruppe.
+- Rammer med overskrift, der samler sedler i en gruppe (størrelsen kan også ændres med håndtaget).
 - Frihåndstegning med pen i flere farver og tykkelser.
 - Panorér og zoom (10 %–400 %) med mus, touchpad og to fingre.
 - Realtid: ændringer vises hos de andre inden for et sekund; markører med farve pr. deltager og antal deltagere.
