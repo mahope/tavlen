@@ -1,6 +1,6 @@
 // Tavlen: en uendelig whiteboard med sedler, pile, rammer og pen, delt i realtid via rammens
 // useRum(). Alt brugerindhold vises som tekst gennem React (aldrig som HTML).
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { useLang } from '../shipbymorning/Frame';
 import { useRum, type RumStatus } from '../shipbymorning/rum';
 import {
@@ -76,6 +76,13 @@ const SEDDEL_TRIN = 10;
 const KOPIERET_MS = 2_000;
 /** Mindste og største størrelse pr. type (SPEC.md 2.1). */
 const STOERRELSE = { seddel: { min: 40, max: 4_000 }, ramme: { min: 40, max: 20_000 } } as const;
+/**
+ * Sedlens farvelinje: 5 knapper på 44 px med 4 px mellemrum, 2 px luft og 1 px kant. Luften til sedlen
+ * dækker markeringens ramme (5 px) over den og håndtaget (op til 22 px) under den.
+ */
+const KONTEKST = { b: 5 * 44 + 4 * 4 + 2 * 2 + 2, h: 44 + 2 * 2 + 2, luft: 10, luftUnder: 28 } as const;
+/** Pennens linje: 4 farver og 3 tykkelser. */
+const PEN_LINJE_B = 7 * 44 + 6 * 4 + 2 * 2 + 2;
 
 /** Hvor meget af fladens kanter de svævende værktøjer dækker (i px), plus fladens størrelse. */
 interface Reserve {
@@ -859,6 +866,34 @@ export function Tool() {
   const forhaandPil = forhaand?.pil ? elementBoks(elementer[forhaand.pil.fra]) : null;
   const cursor = vaerktoej === 'vaelg' ? 'cursor-default' : 'cursor-crosshair';
 
+  // Kontekstlinjen. Sedlens farver står over sedlen eller under den, hvis der ikke er plads over,
+  // inden for den del af fladen, som værktøjerne ikke dækker. Pennens farver: på telefon lige over
+  // værktøjerne i bunden, ellers øverst til venstre.
+  let kontekstStil: CSSProperties;
+  // Telefon på højkant: værktøjerne i bunden (og ingen i siderne), så pennens farver står lige over dem.
+  const penNede = vaerktoej === 'pen' && FLAGS.pen && reserve.bund > 0 && reserve.venstre === 0;
+  // Værktøjets hjælp står over pennens farver, når de er i bunden: én eller to rækker af knapper.
+  const penRaekker = PEN_LINJE_B > reserve.b - 16 ? 2 : 1;
+  const hjaelpBund = reserve.bund + 12 + (penNede ? penRaekker * 44 + (penRaekker - 1) * 4 + 6 + 8 : 0);
+  if (vaerktoej === 'pen' && FLAGS.pen) {
+    kontekstStil =
+      penNede
+        ? { bottom: reserve.bund + 8, left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100% - 1rem)' }
+        : { top: reserve.top + 8, left: reserve.venstre + 8, maxWidth: `calc(100% - ${reserve.venstre + reserve.hoejre + 16}px)` };
+  } else if (valgtEl?.type === 'seddel') {
+    const p = verdenTilSkaerm(kamera, valgtEl);
+    const top = p.y;
+    const bund = p.y + valgtEl.h * kamera.zoom;
+    const min = reserve.top + 8;
+    const max = reserve.h - reserve.bund - 8 - KONTEKST.h;
+    const over = top - KONTEKST.luft - KONTEKST.h;
+    const under = bund + KONTEKST.luftUnder;
+    // Er der hverken plads over eller under (en seddel, der fylder hele højden), står linjen
+    // øverst; så dækker den det mindst mulige af sedlen.
+    const y = over >= min ? over : under <= max ? under : Math.max(min, Math.min(max, over));
+    const x = Math.max(reserve.venstre + 8, Math.min(reserve.b - reserve.hoejre - 8 - KONTEKST.b, p.x));
+    kontekstStil = { top: y, left: Math.max(8, x) };
+  } else kontekstStil = {};
 
   return (
     // Layoutet (fire former efter skærmens størrelse) står i index.css under .tavle.
@@ -1208,7 +1243,7 @@ export function Tool() {
         )}
 
         {/* Hvad det valgte værktøj gør, nederst på fladen over de svævende værktøjer (uden at fange klik). */}
-        <div aria-live="polite" className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3" style={{ bottom: reserve.bund + 12 }}>
+        <div aria-live="polite" className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3" style={{ bottom: hjaelpBund }}>
           {vaerktoej !== 'vaelg' && !redigering && (
             <p key={vaerktoej} className="tavle-hint max-w-full rounded-full bg-[#1e293b] px-4 py-2 text-center text-sm font-medium text-white shadow-md">
               {s.vaerktoejHjaelp[vaerktoej]}
@@ -1216,12 +1251,14 @@ export function Tool() {
           )}
         </div>
 
-        {/* Kontekstlinje i fladens øverste venstre hjørne, fri af de svævende værktøjer: farver for pen eller valgt seddel. */}
+        {/* Kontekstlinje: farver for den valgte seddel står ved sedlen (over den, ellers under), så den
+            aldrig dækker det, man arbejder på. Pennens farver står i et hjørne fri af værktøjerne. */}
         {((vaerktoej === 'pen' && FLAGS.pen) || valgtEl?.type === 'seddel') && (
           <div
             data-kontrol=""
+            data-testid="kontekst"
             className="absolute z-10 flex flex-wrap justify-center gap-1 rounded-xl [&_:focus-visible]:outline-[#1e293b] [&_:focus-visible]:outline-offset-[-3px] border border-[#cbd5e1] bg-white/95 p-0.5 shadow-md"
-            style={{ top: reserve.top + 8, left: reserve.venstre + 8 }}
+            style={kontekstStil}
           >
             {vaerktoej === 'pen' && FLAGS.pen ? (
               <>
