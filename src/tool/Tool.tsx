@@ -383,6 +383,25 @@ export function Tool() {
     setKamera({ zoom: k.zoom, x: k.x - r.venstre / k.zoom, y: k.y - r.top / k.zoom });
   }, []);
 
+  // På touch: når en seddel eller rammetitel skal rettes, flyttes den op i den øverste del af fladen,
+  // før tastaturet kommer. Så skal browseren ikke rulle siden (og værktøjerne) væk for at vise feltet.
+  const redigeringId = redigering?.id ?? null;
+  useEffect(() => {
+    if (!redigeringId || !matchMedia('(pointer: coarse)').matches) return;
+    const el = st.current.elementer[redigeringId];
+    if (!el || (el.type !== 'seddel' && el.type !== 'ramme')) return;
+    const r = reserveRef.current;
+    const k = st.current.kamera;
+    const p = verdenTilSkaerm(k, el);
+    const b = el.b * k.zoom;
+    const h = (el.type === 'seddel' ? el.h : RAMME_TITEL_H) * k.zoom;
+    const fri = { top: r.top + 12, venstre: r.venstre + 12, hoejre: r.b - r.hoejre - 12 };
+    // Den øverste 45 % af fladen er det, der normalt er synligt over et tastatur på en telefon.
+    const dy = p.y >= fri.top && p.y + h <= r.h * 0.45 ? 0 : fri.top - p.y;
+    const dx = p.x < fri.venstre ? fri.venstre - p.x : p.x + b > fri.hoejre ? Math.max(fri.venstre - p.x, fri.hoejre - (p.x + b)) : 0;
+    if (dx || dy) setKamera((kk) => panorer(kk, dx, dy));
+  }, [redigeringId]);
+
   const tilSkaerm = useCallback((e: { clientX: number; clientY: number }): Punkt => {
     const r = fladeRef.current?.getBoundingClientRect();
     return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
@@ -1399,6 +1418,18 @@ function elementTast(
   else h.onFlyt(d[0], d[1]);
 }
 
+/**
+ * Fokus på et tekstfelt, når redigeringen begynder, uden at browseren ruller siden for at vise det
+ * (fladen har allerede flyttet elementet op, se redigeringId i Tool). Erstatter autoFocus.
+ */
+function useFokusUdenRul<T extends HTMLElement>(aktiv: boolean) {
+  const ref = useRef<T | null>(null);
+  useLayoutEffect(() => {
+    if (aktiv) ref.current?.focus({ preventScroll: true });
+  }, [aktiv]);
+  return ref;
+}
+
 function SeddelVisning(props: {
   id: string;
   sd: Seddel;
@@ -1416,6 +1447,7 @@ function SeddelVisning(props: {
   vaelgVaerktoej: boolean;
 }) {
   const { id, sd, valgt, redigerer, s, hjaelpId } = props;
+  const felt = useFokusUdenRul<HTMLTextAreaElement>(redigerer);
   return (
     <div
       data-testid="seddel"
@@ -1444,9 +1476,9 @@ function SeddelVisning(props: {
       {valgt && props.vaelgVaerktoej && !redigerer && <Haandtag id={id} zoom={props.zoom} label={s.skaler} />}
       {redigerer ? (
         <textarea
+          ref={felt}
           data-testid="seddel-tekst"
           aria-label={s.seddelTekst}
-          autoFocus
           maxLength={2000}
           value={sd.tekst}
           onChange={(e) => {
@@ -1516,6 +1548,7 @@ function RammeVisning(props: {
   onSkaler: (db: number, dh: number) => void;
 }) {
   const { id, r, valgt, redigerer, s } = props;
+  const felt = useFokusUdenRul<HTMLInputElement>(redigerer);
   return (
     <div
       data-testid="ramme"
@@ -1545,9 +1578,9 @@ function RammeVisning(props: {
       >
         {redigerer ? (
           <input
+            ref={felt}
             data-testid="ramme-titel-felt"
             aria-label={s.rammeTitel}
-            autoFocus
             maxLength={200}
             value={r.titel}
             onChange={(e) => props.onTitel(e.target.value)}
