@@ -664,6 +664,7 @@ export function Tool() {
 
   // --- Tegning ------------------------------------------------------------------------------
   const alle = Object.entries(elementer);
+  const tom = alle.length === 0;
   const rammer = alle.filter((a): a is [string, Ramme] => a[1].type === 'ramme');
   const sedler = alle.filter((a): a is [string, Seddel] => a[1].type === 'seddel');
   const streger = alle.filter((a): a is [string, Streg] => a[1].type === 'streg');
@@ -959,6 +960,38 @@ export function Tool() {
             </svg>
           );
         })}
+
+        {/* Første oplevelse: en blød pladsholder-seddel midt på en tom tavle. Den fanger ingen klik
+            (pointer-events: none), så fladen under den virker som ellers, og den forsvinder med det
+            første element eller så snart et andet værktøj vælges. */}
+        {tom && vaerktoej === 'vaelg' && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center p-4">
+            <div className="tavle-tom w-[min(22rem,100%)] -rotate-[0.6deg] rounded-sm border-2 border-dashed border-[#c9a227] bg-[#fef9e3]/85 px-5 py-4 text-[#1e293b]">
+              <p className="text-lg font-semibold">{s.tomTitel}</p>
+              <ul className="mt-2 space-y-2 text-[0.9375rem] leading-snug">
+                {s.tomTrin.map((t) => (
+                  <li key={t.tast} className="flex items-start gap-2.5">
+                    <kbd className="mt-px inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded border border-[#94a3b8] border-b-2 bg-white font-sans text-xs font-semibold">
+                      {t.tast}
+                    </kbd>
+                    <span>{t.tekst}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3 text-sm text-[#475569] [@media(pointer:coarse)]:hidden">{s.tomFlytMus}</p>
+              <p className="mt-3 hidden text-sm text-[#475569] [@media(pointer:coarse)]:block">{s.tomFlytTouch}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Hvad det valgte værktøj gør, nederst på fladen (uden at fange klik). */}
+        <div aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
+          {vaerktoej !== 'vaelg' && !redigering && (
+            <p key={vaerktoej} className="tavle-hint max-w-full rounded-full bg-[#1e293b] px-4 py-2 text-center text-sm font-medium text-white shadow-md">
+              {s.vaerktoejHjaelp[vaerktoej]}
+            </p>
+          )}
+        </div>
 
         {/* Kontekstlinje oven på fladens øverste kant: farver for pen eller valgt seddel. */}
         {((vaerktoej === 'pen' && FLAGS.pen) || valgtEl?.type === 'seddel') && (

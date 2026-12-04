@@ -49,6 +49,21 @@ export const tekster = {
     fuld: 'Ændringen blev ikke gemt: tavlen er fuld, eller elementet er for stort.',
     seddelKnap: (tekst: string) => (tekst ? `Seddel: ${tekst}` : 'Tom seddel'),
     seddelHjaelp: 'Enter for at rette, piletaster for at flytte, Delete for at slette.',
+    tomTitel: 'Tavlen er tom',
+    tomTrin: [
+      { tast: 'N', tekst: 'Vælg Seddel, og klik på tavlen for at skrive.' },
+      { tast: 'A', tekst: 'Vælg Pil, og træk fra én seddel til en anden.' },
+    ],
+    tomFlytMus: 'Træk på tavlen for at flytte rundt. Ctrl og rul for at zoome.',
+    tomFlytTouch: 'Træk med én finger for at flytte rundt. Knib med to for at zoome.',
+    vaerktoejHjaelp: {
+      seddel: 'Klik på tavlen for at lægge en seddel.',
+      pil: 'Træk fra én seddel til en anden.',
+      ramme: 'Træk et rektangel, eller klik for en ramme i standardstørrelse.',
+      pen: 'Tegn på tavlen. Esc for at stoppe.',
+    },
+    skaler: 'Træk for at ændre størrelsen',
+    redigerTip: 'Dobbeltklik for at rette',
   },
   en: {
     tavle: 'Board',
@@ -96,6 +111,21 @@ export const tekster = {
     fuld: 'The change was not saved: the board is full or the element is too large.',
     seddelKnap: (tekst: string) => (tekst ? `Note: ${tekst}` : 'Empty note'),
     seddelHjaelp: 'Enter to edit, arrow keys to move, Delete to remove.',
+    tomTitel: 'The board is empty',
+    tomTrin: [
+      { tast: 'N', tekst: 'Choose Note and click the board to write.' },
+      { tast: 'A', tekst: 'Choose Arrow and drag from one note to another.' },
+    ],
+    tomFlytMus: 'Drag the board to move around. Ctrl and scroll to zoom.',
+    tomFlytTouch: 'Drag with one finger to move around. Pinch with two to zoom.',
+    vaerktoejHjaelp: {
+      seddel: 'Click the board to add a note.',
+      pil: 'Drag from one note to another.',
+      ramme: 'Drag a rectangle, or click for a default-sized frame.',
+      pen: 'Draw on the board. Esc to stop.',
+    },
+    skaler: 'Drag to resize',
+    redigerTip: 'Double-click to edit',
   },
 };
 
