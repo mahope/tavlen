@@ -1,6 +1,7 @@
 // Iteration 2: vis hele tavlen, kopiér-feedback, størrelse fra tastaturet og værktøjslinjen med piletaster.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { boks, flade, hjul, nySeddel, punkt, visTavle, zoomProcent, type Rekt } from '../acceptance/hjaelp';
+import { RUM_ID, Relae } from '../acceptance/relae';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -16,6 +17,23 @@ async function alleSynlige(page: Page, sedler: Locator[]): Promise<boolean> {
   for (const s of sedler) if (!inden(f, await boks(s))) return false;
   return true;
 }
+
+test('"Kopieret" går tilbage til "Kopiér" efter et par sekunder', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const relae = new Relae();
+  await relae.installer(context);
+  await page.route('**/api/rum', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: RUM_ID }) }));
+  await page.getByTestId('opret-tavle').click();
+  const link = page.getByTestId('tavle-link');
+  await expect(link).toHaveValue(new RegExp(`#rum=${RUM_ID}$`));
+  const kopier = page.getByRole('button', { name: 'Kopiér', exact: true });
+  await kopier.click();
+  await expect(page.getByRole('button', { name: 'Kopieret', exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Linket er kopieret.' })).toHaveCount(1);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await link.inputValue());
+  await expect(kopier).toBeVisible({ timeout: 4_000 });
+  await expect(page.getByRole('button', { name: 'Kopieret', exact: true })).toHaveCount(0);
+});
 
 test('Vis hele tavlen bringer sedler uden for skærmen tilbage, også med Shift+1', async ({ page }) => {
   const tilpas = page.getByTestId('zoom-tilpas');

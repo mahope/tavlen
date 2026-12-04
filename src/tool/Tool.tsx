@@ -73,6 +73,7 @@ const PEN_SEGMENT = Math.min(MAX_PUNKTER, 1_200);
 /** Plads til beskedens indpakning ({"t":"saet","id":…,"el":…}) oven i elementets JSON. */
 const BESKED_OMKOST = 128;
 const SEDDEL_TRIN = 10;
+const KOPIERET_MS = 2_000;
 /** Mindste og største størrelse pr. type (SPEC.md 2.1). */
 const STOERRELSE = { seddel: { min: 40, max: 4_000 }, ramme: { min: 40, max: 20_000 } } as const;
 
@@ -135,7 +136,7 @@ export function Tool() {
   const [penFarve, setPenFarve] = useState<StregFarve>('sort');
   const [penTykkelse, setPenTykkelse] = useState<Tykkelse>(4);
   const [deler, setDeler] = useState<'nej' | 'ja' | 'fejl'>('nej');
-  const [kopieret, setKopieret] = useState(false);
+  const [kopieret, setKopieret] = useState(0); // tidspunkt for seneste kopiering, 0 = ingen
   const [eksportFejl, setEksportFejl] = useState(false);
   const [forhaand, setForhaand] = useState<{ pil?: { fra: string; til: Punkt }; ramme?: { a: Punkt; b: Punkt } } | null>(null);
   const [, setNu] = useState(0);
@@ -227,6 +228,13 @@ export function Tool() {
     },
     [rumSaet],
   );
+
+  // "Kopieret" er en kvittering, ikke en tilstand: knappen hedder "Kopiér" igen efter 2 sekunder.
+  useEffect(() => {
+    if (kopieret === 0) return;
+    const t = setTimeout(() => setKopieret(0), KOPIERET_MS);
+    return () => clearTimeout(t);
+  }, [kopieret]);
 
   useEffect(() => {
     if (!fuld) return;
@@ -757,16 +765,22 @@ export function Tool() {
               <button
                 type="button"
                 onClick={() => {
-                  const t = rum.link ?? '';
-                  void navigator.clipboard
-                    ?.writeText(t)
-                    .then(() => setKopieret(true))
-                    .catch(() => setKopieret(false));
+                  // Uden udklipsholder (fx uden https) markeres linket, så det kan kopieres i hånden.
+                  const markerLink = () => {
+                    setKopieret(0);
+                    document.getElementById(`${uid}-link`)?.focus();
+                  };
+                  const udklip = navigator.clipboard;
+                  if (!udklip) return markerLink();
+                  udklip.writeText(rum.link ?? '').then(() => setKopieret(Date.now()), markerLink);
                 }}
-                className="min-h-11 min-w-11 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface"
+                className="min-h-11 min-w-[5.75rem] rounded-md border border-line px-3 text-sm text-ink hover:bg-surface"
               >
-                {kopieret ? s.kopieret : s.kopier}
+                {kopieret > 0 ? s.kopieret : s.kopier}
               </button>
+              <span role="status" className="sr-only">
+                {kopieret > 0 ? s.linkKopieret : ''}
+              </span>
             </>
           )}
         </div>
