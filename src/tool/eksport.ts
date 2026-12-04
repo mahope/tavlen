@@ -118,15 +118,31 @@ export function tegnTavle(elementer: Record<string, TavleElement>): HTMLCanvasEl
     ctx.fill();
   }
 
+  // Sedlerne får samme papir-look som på skærmen (.seddel i index.css): afrundede hjørner, en blød
+  // skygge og en svag limkant øverst. Skyggens blur og forskydning følger ikke canvas-transformen,
+  // så de ganges med skalaen selv.
   for (const s of sedler) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
-    ctx.fillRect(s.x + 2, s.y + 3, s.b, s.h);
-    ctx.fillStyle = SEDDEL_FYLD[s.farve];
-    ctx.fillRect(s.x, s.y, s.b, s.h);
+    const papir = () => {
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(s.x, s.y, s.b, s.h, 3);
+      else ctx.rect(s.x, s.y, s.b, s.h);
+    };
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(s.x, s.y, s.b, s.h);
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.2)';
+    ctx.shadowBlur = 8 * skala;
+    ctx.shadowOffsetY = 3 * skala;
+    ctx.fillStyle = SEDDEL_FYLD[s.farve];
+    papir();
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    papir();
     ctx.clip();
+    const lim = ctx.createLinearGradient(0, s.y, 0, s.y + 14);
+    lim.addColorStop(0, 'rgba(15, 23, 42, 0.05)');
+    lim.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = lim;
+    ctx.fillRect(s.x, s.y, s.b, 14);
     ctx.fillStyle = BLAEK;
     ctx.font = `16px ${SKRIFT}`;
     ctx.textBaseline = 'top';

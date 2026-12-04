@@ -186,3 +186,31 @@ test.describe('mobil (390 × 844)', () => {
     await expect(link).toBeFocused();
   });
 });
+
+test('PNG-eksportens sedler har papir-look: blød skygge under og limkant øverst', async ({ page }) => {
+  await nySeddel(page, 0.5, 0.5, 'x');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('hent-png').click()]);
+  const dele: Buffer[] = [];
+  for await (const d of await download.createReadStream()) dele.push(d as Buffer);
+  const base64 = Buffer.concat(dele).toString('base64');
+  // Billedet afkodes i browseren; én seddel på 160 × 120 ligger 40 px (margen) inde.
+  const px = await page.evaluate(async (b64) => {
+    // Uden fetch: sidens CSP tillader ikke data:-URL'er i connect-src.
+    const bytes = Uint8Array.from(atob(b64), (t) => t.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const c = new OffscreenCanvas(bmp.width, bmp.height);
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('intet canvas');
+    ctx.drawImage(bmp, 0, 0);
+    const lys = (x: number, y: number) => {
+      const d = ctx.getImageData(x, y, 1, 1).data;
+      return (d[0] ?? 0) + (d[1] ?? 0) + (d[2] ?? 0);
+    };
+    return { str: [bmp.width, bmp.height], baggrund: lys(100, 2), underSeddel: lys(100, 166), top: lys(190, 41), midt: lys(190, 100) };
+  }, base64);
+  expect(px.str).toEqual([240, 200]);
+  // Skyggen rækker et stykke ned under sedlen.
+  expect(px.underSeddel).toBeLessThan(px.baggrund - 6);
+  // Limkanten gør toppen af sedlen en anelse mørkere end midten.
+  expect(px.top).toBeLessThan(px.midt - 6);
+});
