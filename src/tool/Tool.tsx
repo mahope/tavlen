@@ -137,6 +137,8 @@ export function Tool() {
   const [penTykkelse, setPenTykkelse] = useState<Tykkelse>(4);
   const [deler, setDeler] = useState<'nej' | 'ja' | 'fejl'>('nej');
   const [kopieret, setKopieret] = useState(0); // tidspunkt for seneste kopiering, 0 = ingen
+  /** Linkfeltet er skjult på mobil, indtil kopieringen fejler og linket skal kopieres i hånden. */
+  const [visLink, setVisLink] = useState(false);
   const [eksportFejl, setEksportFejl] = useState(false);
   const [forhaand, setForhaand] = useState<{ pil?: { fra: string; til: Punkt }; ramme?: { a: Punkt; b: Punkt } } | null>(null);
   const [, setNu] = useState(0);
@@ -801,10 +803,12 @@ export function Tool() {
       aria-label={s.tavle}
       className="relative ml-[calc(50%-min(48vw,40rem))] flex h-[min(85dvh,800px)] w-[min(96vw,80rem)] flex-col gap-2"
     >
-      <div className="flex flex-wrap items-center gap-2">
+      {/* På mobil står status, deltagere og deling på én række: status brydes inde i sin pille, og
+          linkfeltet vises først fra sm (Kopiér link-knappen er nok, og feltet kommer frem, hvis kopieringen fejler). */}
+      <div className="flex flex-nowrap items-center gap-2 sm:flex-wrap">
         <Status status={rum.status} tekst={s.status[rum.status]} />
         {FLAGS.markoerer && (
-          <span data-testid="deltagere" className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm text-muted" title={s.deltagere(rum.antal)}>
+          <span data-testid="deltagere" className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted" title={s.deltagere(rum.antal)}>
             <IkonPerson />
             <span aria-hidden="true" className="tabular-nums text-ink">
               {rum.antal}
@@ -812,7 +816,7 @@ export function Tool() {
             <span className="sr-only">{s.deltagere(rum.antal)}</span>
           </span>
         )}
-        <div className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+        <div className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-2 sm:flex-1 sm:shrink sm:flex-wrap">
           {!rum.id ? (
             <button
               type="button"
@@ -834,7 +838,7 @@ export function Tool() {
                 readOnly
                 value={rum.link ?? ''}
                 onFocus={(e) => e.currentTarget.select()}
-                className="min-h-11 min-w-0 max-w-[28rem] flex-1 rounded-md border border-line bg-field px-3 text-sm text-ink"
+                className={`${visLink ? 'block' : 'hidden'} min-h-11 min-w-0 max-w-[28rem] flex-1 rounded-md border border-line bg-field px-3 text-sm text-ink sm:block`}
               />
               <button
                 type="button"
@@ -842,13 +846,14 @@ export function Tool() {
                   // Uden udklipsholder (fx uden https) markeres linket, så det kan kopieres i hånden.
                   const markerLink = () => {
                     setKopieret(0);
-                    document.getElementById(`${uid}-link`)?.focus();
+                    setVisLink(true);
+                    requestAnimationFrame(() => document.getElementById(`${uid}-link`)?.focus());
                   };
                   const udklip = navigator.clipboard;
                   if (!udklip) return markerLink();
                   udklip.writeText(rum.link ?? '').then(() => setKopieret(Date.now()), markerLink);
                 }}
-                className="min-h-11 min-w-[5.75rem] rounded-md border border-line px-3 text-sm text-ink hover:bg-surface"
+                className="min-h-11 min-w-[6.75rem] shrink-0 whitespace-nowrap rounded-md border border-line px-3 text-sm text-ink hover:bg-surface"
               >
                 {kopieret > 0 ? s.kopieret : s.kopier}
               </button>
@@ -1200,7 +1205,7 @@ function Status({ status, tekst }: { status: RumStatus; tekst: string }) {
       data-testid="forbindelse"
       data-status={status}
       aria-live="polite"
-      className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink"
+      className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-md border border-line bg-surface px-3 py-1 text-sm leading-tight font-medium text-ink"
     >
       <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${prik[status]}`} />
       {tekst}

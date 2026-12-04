@@ -18,7 +18,7 @@ async function alleSynlige(page: Page, sedler: Locator[]): Promise<boolean> {
   return true;
 }
 
-test('"Kopieret" går tilbage til "Kopiér" efter et par sekunder', async ({ page, context }) => {
+test('"Kopieret" går tilbage til "Kopiér link" efter et par sekunder', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const relae = new Relae();
   await relae.installer(context);
@@ -26,7 +26,7 @@ test('"Kopieret" går tilbage til "Kopiér" efter et par sekunder', async ({ pag
   await page.getByTestId('opret-tavle').click();
   const link = page.getByTestId('tavle-link');
   await expect(link).toHaveValue(new RegExp(`#rum=${RUM_ID}$`));
-  const kopier = page.getByRole('button', { name: 'Kopiér', exact: true });
+  const kopier = page.getByRole('button', { name: 'Kopiér link', exact: true });
   await kopier.click();
   await expect(page.getByRole('button', { name: 'Kopieret', exact: true })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Linket er kopieret.' })).toHaveCount(1);
@@ -146,4 +146,43 @@ test('værktøjslinjen er ét Tab-stop med piletaster, Home og End', async ({ pa
   await page.keyboard.press('Shift+Tab');
   await expect(page.getByTestId('zoom-ud')).toBeFocused();
   await expect(tabStop).toHaveCount(1);
+});
+
+test.describe('mobil (390 × 844)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('en delt tavle har status, deltagere og Kopiér link på én række', async ({ page, context }) => {
+    const relae = new Relae();
+    await relae.installer(context);
+    await page.route('**/api/rum', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: RUM_ID }) }));
+    await page.goto('/');
+    await visTavle(page);
+    await page.getByTestId('opret-tavle').click();
+    await expect(page.getByTestId('forbindelse')).toHaveAttribute('data-status', 'forbundet', { timeout: 5_000 });
+    const link = page.getByTestId('tavle-link');
+    await expect(link).toHaveValue(new RegExp(`#rum=${RUM_ID}$`));
+    await expect(link).toBeHidden();
+    const kopier = page.getByRole('button', { name: 'Kopiér link', exact: true });
+    const midt = async (l: typeof kopier) => { const b = await boks(l); return b.y + b.height / 2; };
+    const y = await midt(page.getByTestId('forbindelse'));
+    expect(Math.abs((await midt(kopier)) - y)).toBeLessThan(2);
+    expect(Math.abs((await midt(page.getByTestId('deltagere'))) - y)).toBeLessThan(2);
+    // Værktøjslinjen ligger lige under: rækken er ikke brudt.
+    expect((await boks(page.getByRole('toolbar'))).y - y).toBeLessThan(40);
+  });
+
+  test('uden udklipsholder kommer linkfeltet frem med fokus, så det kan kopieres i hånden', async ({ page, context }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    const relae = new Relae();
+    await relae.installer(context);
+    await page.route('**/api/rum', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: RUM_ID }) }));
+    await page.goto('/');
+    await visTavle(page);
+    await page.getByTestId('opret-tavle').click();
+    const link = page.getByTestId('tavle-link');
+    await expect(link).toBeHidden();
+    await page.getByRole('button', { name: 'Kopiér link', exact: true }).click();
+    await expect(link).toBeVisible();
+    await expect(link).toBeFocused();
+  });
 });
