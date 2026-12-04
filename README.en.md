@@ -6,17 +6,18 @@ Dansk: se [README.md](README.md).
 
 ## Features
 
-- Sticky notes with text: create, move (mouse or finger), edit (double-click), resize (drag the corner handle) and delete.
+- Sticky notes with text: create, move (mouse or finger), edit (double-click), resize (drag the corner handle or Shift+Alt+arrow keys) and delete.
 - An empty board shows a short guide that disappears with the first element, and the active tool explains itself at the bottom of the board.
 - Arrows between notes that follow when a note is moved.
 - Frames with a title that group notes (also resizable with the corner handle).
 - Freehand pen in several colours and thicknesses.
-- Pan and zoom (10%–400%) with mouse, touchpad and two fingers.
+- Pan and zoom (10%–400%) with mouse, touchpad and two fingers. "Fit the whole board" (Shift+1) brings everything onto the screen.
 - Realtime: changes show up for others within a second; cursors with a colour per participant and a participant count.
 - Works locally offline; the status clearly shows whether the board is connected.
-- Export the whole board as PNG and PDF.
+- Export the whole board as PNG and PDF, with the same paper look on the notes as on screen.
 - Undo/redo (Ctrl+Z / Ctrl+Shift+Z) for your own changes.
-- Shortcuts: `V` select, `N` note, `A` arrow, `F` frame, `P` pen, `+`/`-` zoom, `0` 100%, `Delete` remove, `Esc` deselect.
+- Shortcuts: `V` select, `N` note, `A` arrow, `F` frame, `P` pen, `+`/`-` zoom, `0` 100%, `Shift+1` fit the whole board, `Delete` remove, `Esc` deselect.
+- Everything works from the keyboard: the toolbar is a single Tab stop with arrow keys, Home and End. Notes and frames are reached with Tab; `Enter` edits, arrow keys move (`Shift` for bigger steps), and `Shift+Alt`+arrow keys resize. A frame moves its notes along.
 
 ## Sharing
 
