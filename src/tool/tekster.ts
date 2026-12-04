@@ -53,8 +53,8 @@ export const tekster = {
     seddelHjaelp: 'Enter for at rette, piletaster for at flytte, Shift+Alt+piletaster for at ændre størrelsen, Delete for at slette.',
     tomTitel: 'Tavlen er tom',
     tomTrin: [
-      { tast: 'N', tekst: 'Vælg Seddel, og klik på tavlen for at skrive.' },
-      { tast: 'A', tekst: 'Vælg Pil, og træk fra én seddel til en anden.' },
+      { tast: 'N', tekst: 'Vælg Seddel, og klik på tavlen for at skrive.', touch: 'Vælg Seddel, og tryk på tavlen for at skrive.' },
+      { tast: 'A', tekst: 'Vælg Pil, og træk fra én seddel til en anden.', touch: 'Vælg Pil, og træk fra én seddel til en anden.' },
     ],
     tomFlytMus: 'Træk på tavlen for at flytte rundt. Ctrl og rul for at zoome.',
     tomFlytTouch: 'Træk med én finger for at flytte rundt. Knib med to for at zoome.',
@@ -63,6 +63,13 @@ export const tekster = {
       pil: 'Træk fra én seddel til en anden.',
       ramme: 'Træk et rektangel, eller klik for en ramme i standardstørrelse.',
       pen: 'Tegn på tavlen. Esc for at stoppe.',
+    },
+    /** Samme hjælp på touch: tryk i stedet for klik, ingen taster. */
+    vaerktoejHjaelpTouch: {
+      seddel: 'Tryk på tavlen for at lægge en seddel.',
+      pil: 'Træk fra én seddel til en anden.',
+      ramme: 'Træk et rektangel, eller tryk for en ramme i standardstørrelse.',
+      pen: 'Tegn på tavlen med fingeren.',
     },
     skaler: 'Træk for at ændre størrelsen (Shift+Alt+piletaster)',
     stoerrelse: (b: number, h: number) => `Størrelse ${b} × ${h}`,
@@ -120,8 +127,8 @@ export const tekster = {
     seddelHjaelp: 'Enter to edit, arrow keys to move, Shift+Alt+arrow keys to resize, Delete to remove.',
     tomTitel: 'The board is empty',
     tomTrin: [
-      { tast: 'N', tekst: 'Choose Note and click the board to write.' },
-      { tast: 'A', tekst: 'Choose Arrow and drag from one note to another.' },
+      { tast: 'N', tekst: 'Choose Note and click the board to write.', touch: 'Choose Note and tap the board to write.' },
+      { tast: 'A', tekst: 'Choose Arrow and drag from one note to another.', touch: 'Choose Arrow and drag from one note to another.' },
     ],
     tomFlytMus: 'Drag the board to move around. Ctrl and scroll to zoom.',
     tomFlytTouch: 'Drag with one finger to move around. Pinch with two to zoom.',
@@ -130,6 +137,12 @@ export const tekster = {
       pil: 'Drag from one note to another.',
       ramme: 'Drag a rectangle, or click for a default-sized frame.',
       pen: 'Draw on the board. Esc to stop.',
+    },
+    vaerktoejHjaelpTouch: {
+      seddel: 'Tap the board to add a note.',
+      pil: 'Drag from one note to another.',
+      ramme: 'Drag a rectangle, or tap for a default-sized frame.',
+      pen: 'Draw on the board with your finger.',
     },
     skaler: 'Drag to resize (Shift+Alt+arrow keys)',
     stoerrelse: (b: number, h: number) => `Size ${b} × ${h}`,

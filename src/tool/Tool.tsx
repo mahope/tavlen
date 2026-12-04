@@ -1229,10 +1229,15 @@ export function Tool() {
               <ul className="mt-2 space-y-2 text-[0.9375rem] leading-snug">
                 {s.tomTrin.map((t) => (
                   <li key={t.tast} className="flex items-start gap-2.5">
-                    <kbd className="mt-px inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded border border-[#94a3b8] border-b-2 bg-white font-sans text-xs font-semibold">
+                    {/* Tastegenvejen med mus og tastatur; på touch værktøjets ikon i stedet. */}
+                    <kbd className="mt-px inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded border border-[#94a3b8] border-b-2 bg-white font-sans text-xs font-semibold beroering:hidden">
                       {t.tast}
                     </kbd>
-                    <span>{t.tekst}</span>
+                    <span className="hidden size-6 shrink-0 items-center justify-center rounded border border-[#94a3b8] bg-white [&_svg]:size-4 beroering:inline-flex">
+                      {t.tast === 'N' ? <IkonSeddel /> : <IkonPil />}
+                    </span>
+                    <span className="beroering:hidden">{t.tekst}</span>
+                    <span className="hidden beroering:inline">{t.touch}</span>
                   </li>
                 ))}
               </ul>
@@ -1246,7 +1251,8 @@ export function Tool() {
         <div aria-live="polite" className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3" style={{ bottom: hjaelpBund }}>
           {vaerktoej !== 'vaelg' && !redigering && (
             <p key={vaerktoej} className="tavle-hint max-w-full rounded-full bg-[#1e293b] px-4 py-2 text-center text-sm font-medium text-white shadow-md">
-              {s.vaerktoejHjaelp[vaerktoej]}
+              <span className="beroering:hidden">{s.vaerktoejHjaelp[vaerktoej]}</span>
+              <span className="hidden beroering:inline">{s.vaerktoejHjaelpTouch[vaerktoej]}</span>
             </p>
           )}
         </div>
@@ -1475,7 +1481,7 @@ function SeddelVisning(props: {
 
 /**
  * Håndtaget i det valgte elements nederste højre hjørne: træk for at ændre størrelsen.
- * Det har samme størrelse på skærmen uanset zoom, og trykfladen er 28 px (synligt 12 px).
+ * Det har samme størrelse på skærmen uanset zoom, og trykfladen er 28 px med mus og 44 px på touch (synligt 12 px).
  * Gestussen håndteres af fladen (data-haandtag), så mus, pen og finger virker ens.
  */
 function Haandtag({ id, zoom, label }: { id: string; zoom: number; label: string }) {
@@ -1485,7 +1491,7 @@ function Haandtag({ id, zoom, label }: { id: string; zoom: number; label: string
       data-haandtag={id}
       aria-hidden="true"
       title={label}
-      className="pointer-events-auto absolute bottom-0 right-0 z-[1] flex size-7 cursor-nwse-resize items-center justify-center"
+      className="pointer-events-auto absolute bottom-0 right-0 z-[1] flex size-7 cursor-nwse-resize items-center justify-center beroering:size-11"
       style={{ transform: `translate(50%, 50%) scale(${1 / zoom})` }}
     >
       <span className="block size-3 rounded-[3px] border-2 border-[#2563eb] bg-white shadow-sm" />
