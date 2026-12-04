@@ -4,7 +4,7 @@
 - Klasse: B (frontend og Cloudflare Worker med Durable Object `Rum`), risikoklasse B
 - Stak: Vite, React 19, TypeScript strict, Tailwind v4
 - Repo: https://github.com/mahope/tavlen
-- Rapport: https://shipbymorning.com/arkiv/tavlen
+- Rapport: https://shipbymorning.com/arkiv/nat-2026-12-03-d
 - Misbrug: misbrug@shipbymorning.app
 - AI-indhold i værktøjet: nej
 
