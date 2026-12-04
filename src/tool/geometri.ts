@@ -140,6 +140,17 @@ export function tavlensGraenser(elementer: Record<string, Element>): Boks | null
   return { x: x0, y: y0, b: x1 - x0, h: y1 - y0 };
 }
 
+/**
+ * Kameraet, der viser hele boksen midt i en flade på bredde × hoejde skærm-pixels med mindst
+ * `luft` pixels til kanterne. Zoom klemmes til [MIN_ZOOM, MAX_ZOOM]; er boksen for stor selv ved
+ * MIN_ZOOM, står dens midte stadig midt på fladen.
+ */
+export function kameraForBoks(boks: Boks, bredde: number, hoejde: number, luft = 48): Kamera {
+  const plads = (n: number) => Math.max(1, n - 2 * luft);
+  const zoom = klemZoom(Math.min(plads(bredde) / Math.max(1, boks.b), plads(hoejde) / Math.max(1, boks.h)));
+  return { zoom, x: boks.x + boks.b / 2 - bredde / (2 * zoom), y: boks.y + boks.h / 2 - hoejde / (2 * zoom) };
+}
+
 export function iBoks(p: Punkt, b: Boks): boolean {
   return p.x >= b.x && p.x <= b.x + b.b && p.y >= b.y && p.y <= b.y + b.h;
 }

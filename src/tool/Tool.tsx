@@ -27,11 +27,13 @@ import {
   elementBoks,
   forenkl,
   iBoks,
+  kameraForBoks,
   knib,
   panorer,
   pilEnder,
   rektangel,
   skaermTilVerden,
+  tavlensGraenser,
   verdenTilSkaerm,
   zoomOmkring,
   type Kamera,
@@ -50,6 +52,7 @@ import {
   IkonRamme,
   IkonSeddel,
   IkonSlet,
+  IkonTilpas,
   IkonVaelg,
 } from './Ikoner';
 import { tekster, type Tekster } from './tekster';
@@ -257,6 +260,12 @@ export function Tool() {
   }, []);
   const zoomKnap = useCallback((faktor: number) => setKamera((k) => zoomOmkring(k, faktor, fladeMidte())), [fladeMidte]);
   const zoom100 = useCallback(() => setKamera((k) => zoomOmkring(k, 1 / k.zoom, fladeMidte())), [fladeMidte]);
+  /** Viser hele tavlen (tavlensGraenser) midt på fladen; en tom tavle røres ikke. */
+  const zoomTilIndhold = useCallback(() => {
+    const g = tavlensGraenser(st.current.elementer);
+    const r = fladeRef.current?.getBoundingClientRect();
+    if (g && r) setKamera(kameraForBoks(g, r.width, r.height));
+  }, []);
 
   const tilSkaerm = useCallback((e: { clientX: number; clientY: number }): Punkt => {
     const r = fladeRef.current?.getBoundingClientRect();
@@ -368,6 +377,12 @@ export function Tool() {
         return;
       }
       if (!FLAGS.genveje) return;
+      // Shift+1 (tasten, ikke tegnet, som afhænger af tastaturets layout): vis hele tavlen.
+      if (e.code === 'Digit1' && e.shiftKey) {
+        e.preventDefault();
+        zoomTilIndhold();
+        return;
+      }
       const genvej: Record<string, () => void> = {
         v: () => vaelgVaerktoej('vaelg'),
         n: () => vaelgVaerktoej('seddel'),
@@ -387,7 +402,7 @@ export function Tool() {
     };
     addEventListener('keydown', paaTast);
     return () => removeEventListener('keydown', paaTast);
-  }, [fortryd, gentag, sletElement, vaelgVaerktoej, zoomKnap, zoom100]);
+  }, [fortryd, gentag, sletElement, vaelgVaerktoej, zoomKnap, zoom100, zoomTilIndhold]);
 
   // --- Markører: skjul efter 5 sekunders stilhed --------------------------------------------
   const harMarkoerer = FLAGS.markoerer && Object.keys(rum.markoerer).length > 0;
@@ -795,21 +810,22 @@ export function Tool() {
             </Knap>
           )}
         </Gruppe>
+        {/* Slet og historik i én bakke: så fylder linjen stadig kun to rækker på 390 px. */}
         <Gruppe>
           <Knap id="slet" label={s.slet} disabled={!valgtEl} onClick={() => valgt && sletElement(valgt)}>
             <IkonSlet />
           </Knap>
+          {FLAGS.fortryd && (
+            <>
+              <Knap id="fortryd" label={s.fortryd} disabled={!historik.current.kanFortryde} onClick={fortryd}>
+                <IkonFortryd />
+              </Knap>
+              <Knap id="gentag" label={s.gentag} disabled={!historik.current.kanGentage} onClick={gentag}>
+                <IkonGentag />
+              </Knap>
+            </>
+          )}
         </Gruppe>
-        {FLAGS.fortryd && (
-          <Gruppe>
-            <Knap id="fortryd" label={s.fortryd} disabled={!historik.current.kanFortryde} onClick={fortryd}>
-              <IkonFortryd />
-            </Knap>
-            <Knap id="gentag" label={s.gentag} disabled={!historik.current.kanGentage} onClick={gentag}>
-              <IkonGentag />
-            </Knap>
-          </Gruppe>
-        )}
         <Gruppe>
           <Knap id="zoom-ud" label={s.zoomUd} onClick={() => zoomKnap(1 / ZOOM_TRIN)}>
             <IkonMinus />
@@ -826,6 +842,9 @@ export function Tool() {
           </button>
           <Knap id="zoom-ind" label={s.zoomInd} onClick={() => zoomKnap(ZOOM_TRIN)}>
             <IkonPlus />
+          </Knap>
+          <Knap id="zoom-tilpas" label={s.zoomTilpas} disabled={alle.length === 0} onClick={zoomTilIndhold}>
+            <IkonTilpas />
           </Knap>
         </Gruppe>
         <Gruppe>

@@ -67,7 +67,14 @@ export const IkonMinus = () => (
     <path d="M5 12h14" />
   </Ikon>
 );
-export const IkonHent = ({ tekst }: { tekst: string }) => (
+/** Fire hjørner om en lille boks: vis hele tavlen. */
+export const IkonTilpas = () => (
+  <Ikon>
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    <rect x="9" y="9" width="6" height="6" rx="1" />
+  </Ikon>
+);
+export const IkonHent =({ tekst }: { tekst: string }) => (
   <span className="flex flex-col items-center gap-px leading-none">
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 3v12" />
