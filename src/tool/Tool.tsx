@@ -683,7 +683,9 @@ export function Tool() {
 
   // --- Tegning ------------------------------------------------------------------------------
   const alle = Object.entries(elementer);
-  const tom = alle.length === 0;
+  // Hjælpen til en tom tavle vises kun, når tavlens indhold er kendt: mens et delt rum forbinder,
+  // er tavlen ikke tom, den er bare ikke hentet endnu.
+  const tom = alle.length === 0 && (rum.status === 'lokal' || rum.status === 'forbundet');
   const rammer = alle.filter((a): a is [string, Ramme] => a[1].type === 'ramme');
   const sedler = alle.filter((a): a is [string, Seddel] => a[1].type === 'seddel');
   const streger = alle.filter((a): a is [string, Streg] => a[1].type === 'streg');
