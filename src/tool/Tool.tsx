@@ -1,6 +1,6 @@
 // Tavlen: en uendelig whiteboard med sedler, pile, rammer og pen, delt i realtid via rammens
 // useRum(). Alt brugerindhold vises som tekst gennem React (aldrig som HTML).
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { useLang } from '../shipbymorning/Frame';
 import { useRum, type RumStatus } from '../shipbymorning/rum';
 import {
@@ -187,6 +187,8 @@ export function Tool() {
   const forbrugRef = useRef(forbrug);
   forbrugRef.current = forbrug;
   const [fuld, setFuld] = useState(false);
+  /** Kort besked til skærmlæsere (fx ny størrelse fra tastaturet). */
+  const [besked, setBesked] = useState('');
 
   // Seneste værdier til event-handlere.
   const st = useRef({ kamera, elementer, vaerktoej, valgt, redigering, penFarve, penTykkelse });
@@ -314,6 +316,43 @@ export function Tool() {
     [slet, gemHistorik],
   );
 
+  /** Flytter en seddel eller ramme fra tastaturet; en ramme tager sine sedler med, som når den trækkes. */
+  const flytMedTastatur = useCallback(
+    (id: string, dx: number, dy: number) => {
+      const alle = st.current.elementer;
+      const el = alle[id];
+      if (!el || (el.type !== 'seddel' && el.type !== 'ramme')) return;
+      const med: [string, E][] = [[id, el]];
+      if (el.type === 'ramme')
+        for (const [sid, se] of Object.entries(alle))
+          if (se.type === 'seddel' && iBoks({ x: se.x + se.b / 2, y: se.y + se.h / 2 }, el)) med.push([sid, se]);
+      const post: Aendring<E>[] = [];
+      for (const [mid, m] of med) {
+        const ny = flyttet(m, dx, dy);
+        if (saet(mid, ny)) post.push({ id: mid, foer: m, efter: ny });
+      }
+      if (post.length) gemHistorik(post);
+    },
+    [saet, gemHistorik],
+  );
+
+  /** Ændrer størrelsen fra nederste højre hjørne, inden for grænserne i SPEC.md 2.1, og kan fortrydes. */
+  const skalerMedTastatur = useCallback(
+    (id: string, db: number, dh: number) => {
+      const el = st.current.elementer[id];
+      if (!el || (el.type !== 'seddel' && el.type !== 'ramme')) return;
+      const graense = STOERRELSE[el.type];
+      const klem = (v: number) => Math.min(graense.max, Math.max(graense.min, afrund(v)));
+      const ny = { ...el, b: klem(el.b + db), h: klem(el.h + dh) };
+      if (ny.b === el.b && ny.h === el.h) return;
+      if (saet(id, ny)) {
+        gemHistorik([{ id, foer: el, efter: ny }]);
+        setBesked(s.stoerrelse(Math.round(ny.b), Math.round(ny.h)));
+      }
+    },
+    [saet, gemHistorik, s],
+  );
+
   const afslutRedigering = useCallback(
     (tastatur = false) => {
       const r = st.current.redigering;
@@ -325,7 +364,7 @@ export function Tool() {
       setVaerktoej('vaelg');
       // Fra tastaturet: fokus tilbage på sedlen, så man kan fortsætte derfra.
       if (tastatur)
-        requestAnimationFrame(() => fladeRef.current?.querySelector<HTMLElement>(`[data-testid="seddel"][data-id="${r.id}"]`)?.focus());
+        requestAnimationFrame(() => fladeRef.current?.querySelector<HTMLElement>(`[data-fokus="${r.id}"]`)?.focus());
     },
     [gemHistorik],
   );
@@ -901,6 +940,12 @@ export function Tool() {
         <p id={`${uid}-seddelhjaelp`} className="sr-only">
           {s.seddelHjaelp}
         </p>
+        <p id={`${uid}-rammehjaelp`} className="sr-only">
+          {s.rammeHjaelp}
+        </p>
+        <p role="status" className="sr-only">
+          {besked}
+        </p>
         {/* Rammer bag alt andet. Kun titlen fanger klik, så man kan panorere inde i en ramme. */}
         <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={verdenStil}>
           {rammer.map(([id, r]) => (
@@ -913,8 +958,16 @@ export function Tool() {
               s={s}
               zoom={kamera.zoom}
               haandtag={valgt === id && vaerktoej === 'vaelg' && redigering?.id !== id}
+              hjaelpId={`${uid}-rammehjaelp`}
               onTitel={(titel) => saet(id, { ...r, titel })}
               onFaerdig={afslutRedigering}
+              onVaelg={() => setValgt(id)}
+              onRediger={() => {
+                setValgt(id);
+                setRedigering({ id, foer: r });
+              }}
+              onFlyt={(dx, dy) => flytMedTastatur(id, dx, dy)}
+              onSkaler={(db, dh) => skalerMedTastatur(id, db, dh)}
             />
           ))}
         </div>
@@ -992,10 +1045,8 @@ export function Tool() {
                 setValgt(id);
                 setRedigering({ id, foer: sd });
               }}
-              onFlyt={(dx, dy) => {
-                const ny: Seddel = { ...sd, x: klemKoord(sd.x + dx), y: klemKoord(sd.y + dy) };
-                if (saet(id, ny)) gemHistorik([{ id, foer: sd, efter: ny }]);
-              }}
+              onFlyt={(dx, dy) => flytMedTastatur(id, dx, dy)}
+              onSkaler={(db, dh) => skalerMedTastatur(id, db, dh)}
             />
           ))}
         </div>
@@ -1158,6 +1209,31 @@ function FarveKnap({ label, farve, aktiv, onClick }: { label: string; farve: str
   );
 }
 
+/**
+ * Tastaturet på en fokuseret seddel eller ramme: Enter/F2 retter, piletaster flytter (Shift: 5 gange
+ * så langt), og Shift+Alt+piletaster ændrer størrelsen fra nederste højre hjørne, som håndtaget.
+ * Delete og Backspace sletter via den globale genvej.
+ */
+function elementTast(
+  e: ReactKeyboardEvent<HTMLElement>,
+  h: { onRediger: () => void; onFlyt: (dx: number, dy: number) => void; onSkaler: (db: number, dh: number) => void },
+): void {
+  if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Enter' || e.key === 'F2') {
+    e.preventDefault();
+    h.onRediger();
+    return;
+  }
+  const skaler = e.shiftKey && e.altKey;
+  const trin = skaler ? SEDDEL_TRIN : e.shiftKey ? SEDDEL_TRIN * 5 : SEDDEL_TRIN;
+  const retning: Record<string, [number, number]> = { ArrowLeft: [-trin, 0], ArrowRight: [trin, 0], ArrowUp: [0, -trin], ArrowDown: [0, trin] };
+  const d = retning[e.key];
+  if (!d) return;
+  e.preventDefault();
+  if (skaler) h.onSkaler(d[0], d[1]);
+  else h.onFlyt(d[0], d[1]);
+}
+
 function SeddelVisning(props: {
   id: string;
   sd: Seddel;
@@ -1169,6 +1245,7 @@ function SeddelVisning(props: {
   onVaelg: () => void;
   onRediger: () => void;
   onFlyt: (dx: number, dy: number) => void;
+  onSkaler: (db: number, dh: number) => void;
   hjaelpId: string;
   zoom: number;
   vaelgVaerktoej: boolean;
@@ -1192,26 +1269,9 @@ function SeddelVisning(props: {
             'aria-describedby': hjaelpId,
             'aria-pressed': valgt,
           })}
+      data-fokus={id}
       onFocus={redigerer ? undefined : props.onVaelg}
-      onKeyDown={
-        redigerer
-          ? undefined
-          : (e) => {
-              if (e.target !== e.currentTarget) return;
-              if (e.key === 'Enter' || e.key === 'F2') {
-                e.preventDefault();
-                props.onRediger();
-                return;
-              }
-              const trin = e.shiftKey ? SEDDEL_TRIN * 5 : SEDDEL_TRIN;
-              const flyt: Record<string, [number, number]> = { ArrowLeft: [-trin, 0], ArrowRight: [trin, 0], ArrowUp: [0, -trin], ArrowDown: [0, trin] };
-              const d = flyt[e.key];
-              if (d) {
-                e.preventDefault();
-                props.onFlyt(d[0], d[1]);
-              }
-            }
-      }
+      onKeyDown={redigerer ? undefined : (e) => elementTast(e, props)}
       className={`seddel absolute flex flex-col rounded-[3px] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8] focus-visible:outline-solid ${props.vaelgVaerktoej && !redigerer ? 'cursor-grab active:cursor-grabbing' : ''} ${valgt ? 'outline-2 outline-offset-[3px] outline-[#2563eb] outline-solid' : ''}`}
       style={{ left: sd.x, top: sd.y, width: sd.b, height: sd.h, backgroundColor: SEDDEL_FYLD[sd.farve], color: BLAEK }}
       title={redigerer ? undefined : s.redigerTip}
@@ -1282,8 +1342,13 @@ function RammeVisning(props: {
   s: Tekster;
   zoom: number;
   haandtag: boolean;
+  hjaelpId: string;
   onTitel: (t: string) => void;
-  onFaerdig: () => void;
+  onFaerdig: (tastatur?: boolean) => void;
+  onVaelg: () => void;
+  onRediger: () => void;
+  onFlyt: (dx: number, dy: number) => void;
+  onSkaler: (db: number, dh: number) => void;
 }) {
   const { id, r, valgt, redigerer, s } = props;
   return (
@@ -1295,7 +1360,24 @@ function RammeVisning(props: {
       style={{ left: r.x, top: r.y, width: r.b, height: r.h, backgroundColor: 'rgba(148,163,184,0.12)' }}
     >
       {props.haandtag && <Haandtag id={id} zoom={props.zoom} label={s.skaler} />}
-      <div data-el={id} className="pointer-events-auto flex items-center px-2" style={{ height: RAMME_TITEL_H, color: BLAEK }}>
+      {/* Titellinjen er rammens greb: den kan nås med Tab og bruges med tastaturet som en seddel. */}
+      <div
+        data-el={id}
+        data-fokus={id}
+        {...(redigerer
+          ? {}
+          : {
+              tabIndex: 0,
+              role: 'button',
+              'aria-label': s.rammeKnap(r.titel),
+              'aria-describedby': props.hjaelpId,
+              'aria-pressed': valgt,
+            })}
+        onFocus={redigerer ? undefined : props.onVaelg}
+        onKeyDown={redigerer ? undefined : (e) => elementTast(e, props)}
+        className="pointer-events-auto flex items-center rounded-t-[4px] px-2 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8] focus-visible:outline-solid"
+        style={{ height: RAMME_TITEL_H, color: BLAEK }}
+      >
         {redigerer ? (
           <input
             data-testid="ramme-titel-felt"
@@ -1310,7 +1392,7 @@ function RammeVisning(props: {
               if (e.key === 'Escape' || e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();
-                props.onFaerdig();
+                props.onFaerdig(true);
               }
             }}
             className="w-full min-w-0 rounded-sm bg-white/70 px-1 text-lg font-semibold outline-none"

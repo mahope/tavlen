@@ -50,7 +50,7 @@ export const tekster = {
     markoer: 'En anden deltagers markør',
     fuld: 'Ændringen blev ikke gemt: tavlen er fuld, eller elementet er for stort.',
     seddelKnap: (tekst: string) => (tekst ? `Seddel: ${tekst}` : 'Tom seddel'),
-    seddelHjaelp: 'Enter for at rette, piletaster for at flytte, Delete for at slette.',
+    seddelHjaelp: 'Enter for at rette, piletaster for at flytte, Shift+Alt+piletaster for at ændre størrelsen, Delete for at slette.',
     tomTitel: 'Tavlen er tom',
     tomTrin: [
       { tast: 'N', tekst: 'Vælg Seddel, og klik på tavlen for at skrive.' },
@@ -64,7 +64,10 @@ export const tekster = {
       ramme: 'Træk et rektangel, eller klik for en ramme i standardstørrelse.',
       pen: 'Tegn på tavlen. Esc for at stoppe.',
     },
-    skaler: 'Træk for at ændre størrelsen',
+    skaler: 'Træk for at ændre størrelsen (Shift+Alt+piletaster)',
+    stoerrelse: (b: number, h: number) => `Størrelse ${b} × ${h}`,
+    rammeKnap: (titel: string) => (titel.trim() ? `Ramme: ${titel}` : 'Ramme uden titel'),
+    rammeHjaelp: 'Enter for at rette titlen, piletaster for at flytte rammen med dens sedler, Shift+Alt+piletaster for at ændre størrelsen, Delete for at slette.',
     redigerTip: 'Dobbeltklik for at rette',
   },
   en: {
@@ -114,7 +117,7 @@ export const tekster = {
     markoer: "Another participant's pointer",
     fuld: 'The change was not saved: the board is full or the element is too large.',
     seddelKnap: (tekst: string) => (tekst ? `Note: ${tekst}` : 'Empty note'),
-    seddelHjaelp: 'Enter to edit, arrow keys to move, Delete to remove.',
+    seddelHjaelp: 'Enter to edit, arrow keys to move, Shift+Alt+arrow keys to resize, Delete to remove.',
     tomTitel: 'The board is empty',
     tomTrin: [
       { tast: 'N', tekst: 'Choose Note and click the board to write.' },
@@ -128,7 +131,10 @@ export const tekster = {
       ramme: 'Drag a rectangle, or click for a default-sized frame.',
       pen: 'Draw on the board. Esc to stop.',
     },
-    skaler: 'Drag to resize',
+    skaler: 'Drag to resize (Shift+Alt+arrow keys)',
+    stoerrelse: (b: number, h: number) => `Size ${b} × ${h}`,
+    rammeKnap: (titel: string) => (titel.trim() ? `Frame: ${titel}` : 'Untitled frame'),
+    rammeHjaelp: 'Enter to edit the title, arrow keys to move the frame with its notes, Shift+Alt+arrow keys to resize, Delete to remove.',
     redigerTip: 'Double-click to edit',
   },
 };

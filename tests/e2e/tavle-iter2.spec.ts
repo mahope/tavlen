@@ -1,6 +1,6 @@
 // Iteration 2: vis hele tavlen, kopiér-feedback, størrelse fra tastaturet og værktøjslinjen med piletaster.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { boks, flade, hjul, nySeddel, punkt, visTavle, zoomProcent, type Rekt } from '../acceptance/hjaelp';
+import { boks, flade, hjul, nySeddel, punkt, traek, visTavle, zoomProcent, type Rekt } from '../acceptance/hjaelp';
 import { RUM_ID, Relae } from '../acceptance/relae';
 
 test.beforeEach(async ({ page }) => {
@@ -59,4 +59,60 @@ test('Vis hele tavlen bringer sedler uden for skærmen tilbage, også med Shift+
   expect(await alleSynlige(page, [a, b])).toBe(false);
   await page.keyboard.press('Shift+Digit1');
   await expect.poll(() => alleSynlige(page, [a, b])).toBe(true);
+});
+
+test('Shift+Alt+piletaster ændrer en fokuseret seddels størrelse, og Ctrl+Z fortryder', async ({ page }) => {
+  const seddel = await nySeddel(page, 0.4, 0.4, 'Vokser');
+  await seddel.focus();
+  await expect(seddel).toHaveAttribute('data-valgt', 'true');
+  const foer = await boks(seddel);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Alt+ArrowRight');
+  await page.keyboard.press('Shift+Alt+ArrowDown');
+  await page.keyboard.press('Shift+Alt+ArrowDown');
+  await expect.poll(async () => Math.round((await boks(seddel)).width - foer.width)).toBe(30);
+  const efter = await boks(seddel);
+  expect(Math.round(efter.height - foer.height)).toBe(20);
+  // Kun størrelsen: øverste venstre hjørne står stille.
+  expect(Math.round(efter.x)).toBe(Math.round(foer.x));
+  expect(Math.round(efter.y)).toBe(Math.round(foer.y));
+  await expect(page.getByRole('status').filter({ hasText: 'Størrelse 190 × 140' })).toHaveCount(1);
+  // Mindre end 40 går ikke.
+  for (let i = 0; i < 20; i++) await page.keyboard.press('Shift+Alt+ArrowLeft');
+  await expect.poll(async () => Math.round((await boks(seddel)).width)).toBe(40);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => Math.round((await boks(seddel)).width)).toBe(50);
+});
+
+test('en ramme kan nås med Tab, flyttes med sine sedler og ændre størrelse fra tastaturet', async ({ page }) => {
+  await page.getByTestId('vaerktoej-ramme').click();
+  await traek(page, await punkt(page, 0.2, 0.2), await punkt(page, 0.7, 0.75));
+  await page.getByTestId('ramme-titel-felt').fill('Plan');
+  await page.keyboard.press('Enter');
+  const greb = page.getByRole('button', { name: 'Ramme: Plan' });
+  await expect(greb).toBeFocused();
+  const ramme = page.getByTestId('ramme');
+  const inde = await nySeddel(page, 0.4, 0.5, 'Inde');
+  const foerRamme = await boks(ramme);
+  const foerInde = await boks(inde);
+
+  await greb.focus();
+  await expect(ramme).toHaveAttribute('data-valgt', 'true');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect.poll(async () => Math.round((await boks(inde)).x - foerInde.x)).toBe(10);
+  expect(Math.round((await boks(inde)).y - foerInde.y)).toBe(50);
+  expect(Math.round((await boks(ramme)).x - foerRamme.x)).toBe(10);
+
+  await page.keyboard.press('Shift+Alt+ArrowRight');
+  await expect.poll(async () => Math.round((await boks(ramme)).width - foerRamme.width)).toBe(10);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => Math.round((await boks(ramme)).width)).toBe(Math.round(foerRamme.width));
+
+  // Enter retter titlen, og fokus kommer tilbage til rammen bagefter.
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('ramme-titel-felt')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(greb).toBeFocused();
+  await page.keyboard.press('Delete');
+  await expect(ramme).toHaveCount(0);
 });
