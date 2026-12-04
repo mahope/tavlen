@@ -116,3 +116,34 @@ test('en ramme kan nås med Tab, flyttes med sine sedler og ændre størrelse fr
   await page.keyboard.press('Delete');
   await expect(ramme).toHaveCount(0);
 });
+
+test('værktøjslinjen er ét Tab-stop med piletaster, Home og End', async ({ page }) => {
+  const linje = page.getByRole('toolbar');
+  const tabStop = linje.locator('button[tabindex="0"]');
+  // Uden fokus er Tab-stoppet det valgte værktøj.
+  await expect(tabStop).toHaveCount(1);
+  await expect(tabStop).toHaveAttribute('data-testid', 'vaerktoej-vaelg');
+
+  await page.getByTestId('vaerktoej-vaelg').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('vaerktoej-seddel')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  // Rundt: fra første til sidste aktive knap.
+  await expect(page.getByTestId('hent-pdf')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page.getByTestId('vaerktoej-vaelg')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(page.getByTestId('hent-pdf')).toBeFocused();
+  // Inaktive knapper springes over: Slet, fortryd og gentag er inaktive på en tom tavle.
+  await page.getByTestId('vaerktoej-pen').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('zoom-ud')).toBeFocused();
+
+  // Tab forlader linjen, og Shift+Tab kommer tilbage til den sidst brugte knap.
+  await page.keyboard.press('Tab');
+  expect(await linje.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('zoom-ud')).toBeFocused();
+  await expect(tabStop).toHaveCount(1);
+});

@@ -1,6 +1,6 @@
 // Tavlen: en uendelig whiteboard med sedler, pile, rammer og pen, delt i realtid via rammens
 // useRum(). Alt brugerindhold vises som tekst gennem React (aldrig som HTML).
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { useLang } from '../shipbymorning/Frame';
 import { useRum, type RumStatus } from '../shipbymorning/rum';
 import {
@@ -148,6 +148,41 @@ export function Tool() {
   const sidsteTap = useRef<{ id: string; tid: number } | null>(null);
   const historik = useRef(new Historik<E>());
   const afsluttet = useRef<Redigering | null>(null);
+  const linjeRef = useRef<HTMLDivElement | null>(null);
+  /** Den knap i værktøjslinjen, som Tab lander på (roving tabindex): den sidst fokuserede. */
+  const linjeFokus = useRef<HTMLButtonElement | null>(null);
+
+  // Roving tabindex: værktøjslinjen er ét Tab-stop. Kun én aktiv knap har tabindex 0 – den sidst
+  // fokuserede, ellers det valgte værktøj. Kører efter hver render, så en knap, der bliver inaktiv
+  // (fx Slet, når intet er valgt), aldrig efterlader linjen uden Tab-stop.
+  useLayoutEffect(() => {
+    const linje = linjeRef.current;
+    if (!linje) return;
+    const knapper = [...linje.querySelectorAll<HTMLButtonElement>('button')];
+    const aktive = knapper.filter((b) => !b.disabled);
+    const sidst = linjeFokus.current;
+    const stop = (sidst && aktive.includes(sidst) ? sidst : null) ?? aktive.find((b) => b.getAttribute('aria-pressed') === 'true') ?? aktive[0];
+    for (const b of knapper) b.tabIndex = b === stop ? 0 : -1;
+  });
+
+  const linjeTast = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const linje = linjeRef.current;
+    if (!linje) return;
+    const aktive = [...linje.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.disabled);
+    const i = aktive.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    const n = aktive.length;
+    const maal = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (maal === undefined) return;
+    e.preventDefault();
+    aktive[maal]?.focus();
+  };
+  const linjeFokuseret = (e: ReactFocusEvent<HTMLDivElement>) => {
+    if (!(e.target instanceof HTMLButtonElement)) return;
+    linjeFokus.current = e.target;
+    for (const b of linjeRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []) b.tabIndex = b === e.target ? 0 : -1;
+  };
 
   // Kun gyldige elementer tegnes (rummet validerer også, men lokalt kan alt ske). Pile, hvis
   // ender ikke findes længere (fx slettet af en anden samtidig), ryddes op i stedet for at
@@ -841,7 +876,8 @@ export function Tool() {
       )}
 
       {/* Grupperne brydes som helhed, så værktøjslinjen fylder to rækker på en mobil (390 px) og én på desktop. */}
-      <div role="toolbar" aria-label={s.vaerktoejer} className="flex flex-wrap items-center gap-2">
+      {/* Ét Tab-stop; piletaster, Home og End flytter mellem knapperne (WAI-ARIA toolbar). */}
+      <div ref={linjeRef} role="toolbar" aria-label={s.vaerktoejer} onKeyDown={linjeTast} onFocus={linjeFokuseret} className="flex flex-wrap items-center gap-2">
         <Gruppe>
           <Knap id="vaerktoej-vaelg" label={s.vaelg} aktiv={vaerktoej === 'vaelg'} onClick={() => vaelgVaerktoej('vaelg')}>
             <IkonVaelg />
