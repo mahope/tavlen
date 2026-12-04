@@ -43,7 +43,16 @@
     'Noto Sans', sans-serif;
 }
 
+/* Touch som primær pointer: ingen tastegenveje i hjælpen, større trykflader. */
+@custom-variant beroering (@media (pointer: coarse));
+
 @layer base {
+  /* Notch og afrundede hjørner (viewport-fit=cover i index.html): siden holder sig inden for det sikre område. */
+  body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
   html {
     background-color: var(--paper);
     color: var(--ink);
@@ -138,5 +147,285 @@
     background-image: radial-gradient(circle at 8px 0, var(--paper) 4.5px, transparent 5px);
     background-size: 16px 10px;
     background-repeat: repeat-x;
+  }
+}
+
+/*
+  Tavlens layout (uden for lagene, så det vinder over utilities). Fire former:
+  - mellem (standard, 640-1179 px): statusrække, værktøjslinjen centreret under den, fladen.
+  - bred (fra 1180 px): status, værktøjslinje og deling på én række over fladen.
+  - telefon på højkant (under 640 px): statusrække øverst, værktøjerne svæver i bunden af fladen,
+    hvor tommelfingeren er, og zoom står i øverste højre hjørne.
+  - telefon på langs (højst 500 px høj): ingen rækker over fladen; værktøjerne står lodret i siderne,
+    og status og deling svæver øverst på midten.
+  Tavlen bryder ud af rammens smalle spalte og fylder skærmen minus en kant. Højden følger den
+  mindste viewport (svh), så den ikke hopper, når adresselinjen eller tastaturet kommer og går.
+*/
+.tavle {
+  --kant: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  /* 8,3 px og ikke 8: tavlens højde ender på samme brøkdel af en pixel som før (85dvh på 844 px),
+     så rammens footer under tavlen tegnes pixel for pixel som i rammens låste baselines. */
+  --kant-y: 8.3px;
+  --bredde: min(100vw - 2 * var(--kant), 105rem);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-areas: 'top' 'linje' 'besked' 'flade';
+  /* Lodret luft som margen under hver række, så en tom beskedrække ikke giver et ekstra mellemrum. */
+  column-gap: 0.5rem;
+  row-gap: 0;
+  width: var(--bredde);
+  margin-left: calc(50% - var(--bredde) / 2);
+  height: calc(100vh - 2 * var(--kant-y));
+  height: min(100svh - 2 * var(--kant-y), 75rem);
+  scroll-margin-block: var(--kant-y);
+}
+
+.tavle-top {
+  grid-area: top;
+  display: flex;
+  min-width: 0;
+  margin-bottom: 0.5rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tavle-status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tavle-del {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.tavle-linje {
+  grid-area: linje;
+  margin-bottom: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.tavle-gruppe {
+  display: flex;
+  align-items: center;
+}
+
+.tavle-besked {
+  grid-area: besked;
+  margin-bottom: 0.5rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.tavle-besked:empty {
+  display: none;
+}
+
+.tavle-flade {
+  grid-area: flade;
+  min-height: 0;
+}
+
+/* Linkfeltet: altid fra 640 px; på telefon kun, når kopieringen fejlede (data-vis). */
+.tavle-link-felt {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 28rem;
+}
+
+.tavle-zoomtal {
+  min-width: 4rem;
+}
+
+@media (min-width: 640px) {
+  .tavle {
+    --kant: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+    --kant-y: 1rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .tavle {
+    --kant: max(1.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+}
+
+/* Bred: én række over fladen. Statusrækken opløses, så dens to halvdele står i hver sin ende. */
+@media (min-width: 1180px) and (min-height: 501px) {
+  .tavle {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'status linje del'
+      'besked besked besked'
+      'flade flade flade';
+    column-gap: 1rem;
+  }
+  .tavle-top {
+    display: contents;
+  }
+  .tavle-status {
+    grid-area: status;
+    margin-bottom: 0.5rem;
+  }
+  .tavle-del {
+    grid-area: del;
+    margin-bottom: 0.5rem;
+    container-type: inline-size;
+  }
+  .tavle-linje {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Er der ikke plads til linket ved siden af Kopiér, står kun knappen (som på telefon). */
+@container (max-width: 17rem) {
+  .tavle-link-felt:not([data-vis='true']) {
+    display: none;
+  }
+}
+
+/* Værktøjer, der svæver over fladen: knapperne fanger tryk, resten af linjen lader dem gå igennem. */
+@media (max-width: 639.98px) and (orientation: portrait), (max-width: 639.98px) and (min-height: 501px), (orientation: landscape) and (max-height: 500px) {
+  .tavle-linje {
+    grid-area: flade;
+    z-index: 20;
+    margin-bottom: 0;
+    display: grid;
+    pointer-events: none;
+  }
+  .tavle-linje > .tavle-gruppe {
+    pointer-events: auto;
+    box-shadow:
+      0 1px 2px rgb(15 23 42 / 0.12),
+      0 6px 16px -6px rgb(15 23 42 / 0.3);
+  }
+  .tavle-link-felt:not([data-vis='true']) {
+    display: none;
+  }
+}
+
+/* Telefon på højkant: værktøjerne i bunden, hvor tommelfingeren er; zoom øverst til højre. */
+@media (max-width: 639.98px) and (orientation: portrait), (max-width: 639.98px) and (min-height: 501px) {
+  .tavle {
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas: 'top' 'besked' 'flade';
+  }
+  .tavle-linje {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    gap: 0.375rem;
+    padding: 0.5rem;
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+  .tavle-gruppe-zoom {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .tavle-gruppe-historik {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: end;
+  }
+  .tavle-gruppe-eksport {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: start;
+  }
+  .tavle-gruppe-vaerktoej {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    justify-self: center;
+  }
+}
+
+/* Telefon på langs: hele højden til fladen. Værktøjerne lodret til venstre, zoom og eksport til
+   højre, fortryd nederst på midten, status og deling øverst på midten. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .tavle {
+    --kant: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+    --kant-y: 0.25rem;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'besked' 'flade';
+  }
+  .tavle-top {
+    grid-area: flade;
+    z-index: 30;
+    align-self: start;
+    justify-self: center;
+    max-width: calc(100% - 8rem);
+    margin-top: 0.375rem;
+    margin-bottom: 0;
+    padding: 0.125rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background-color: var(--paper);
+    box-shadow:
+      0 1px 2px rgb(15 23 42 / 0.12),
+      0 6px 16px -6px rgb(15 23 42 / 0.3);
+  }
+  .tavle-del {
+    flex: 0 1 auto;
+  }
+  .tavle-linje {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 0.375rem;
+    padding: 0.375rem;
+    padding-left: max(0.375rem, env(safe-area-inset-left));
+    padding-right: max(0.375rem, env(safe-area-inset-right));
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+  }
+  .tavle-gruppe-vaerktoej,
+  .tavle-gruppe-zoom,
+  .tavle-gruppe-eksport {
+    flex-direction: column;
+  }
+  .tavle-gruppe-vaerktoej {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: start;
+  }
+  .tavle-gruppe-zoom {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .tavle-gruppe-eksport {
+    grid-column: 3;
+    grid-row: 2;
+    align-self: start;
+  }
+  .tavle-gruppe-historik {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: center;
+  }
+  .tavle-zoomtal {
+    min-width: 2.75rem;
+    font-size: 0.75rem;
+  }
+}
+
+/* På telefonen falder tavlen på plads, når man ruller tæt på den; så føles den som en app. */
+@media (pointer: coarse) and (max-width: 639.98px), (pointer: coarse) and (max-height: 500px) {
+  html {
+    scroll-snap-type: y proximity;
+  }
+  .tavle {
+    scroll-snap-align: center;
   }
 }

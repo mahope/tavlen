@@ -77,6 +77,37 @@ const KOPIERET_MS = 2_000;
 /** Mindste og største størrelse pr. type (SPEC.md 2.1). */
 const STOERRELSE = { seddel: { min: 40, max: 4_000 }, ramme: { min: 40, max: 20_000 } } as const;
 
+/** Hvor meget af fladens kanter de svævende værktøjer dækker (i px), plus fladens størrelse. */
+interface Reserve {
+  top: number;
+  bund: number;
+  venstre: number;
+  hoejre: number;
+  b: number;
+  h: number;
+}
+const INGEN_RESERVE: Reserve = { top: 0, bund: 0, venstre: 0, hoejre: 0, b: 0, h: 0 };
+
+/** Måler de elementer (data-overlay), der svæver over fladen: lodrette skinner tæller i siden, resten øverst eller nederst. */
+function maalReserve(flade: HTMLElement, tavle: HTMLElement): Reserve {
+  const f = flade.getBoundingClientRect();
+  // Fladens indre (uden kant), som er det, positionerne inde i fladen regnes fra.
+  const r: Reserve = { ...INGEN_RESERVE, b: flade.clientWidth, h: flade.clientHeight };
+  for (const el of tavle.querySelectorAll<HTMLElement>('[data-overlay]')) {
+    const o = el.getBoundingClientRect();
+    if (o.width === 0 || o.height === 0) continue;
+    if (o.right <= f.left || o.left >= f.right || o.bottom <= f.top || o.top >= f.bottom) continue;
+    const lodret = o.height > o.width * 1.5;
+    if (lodret) {
+      if (o.left + o.width / 2 < f.left + f.width / 2) r.venstre = Math.max(r.venstre, o.right - f.left);
+      else r.hoejre = Math.max(r.hoejre, f.right - o.left);
+    } else if (o.top + o.height / 2 < f.top + f.height / 2) r.top = Math.max(r.top, o.bottom - f.top);
+    else r.bund = Math.max(r.bund, f.bottom - o.top);
+  }
+  for (const k of ['top', 'bund', 'venstre', 'hoejre'] as const) r[k] = Math.ceil(r[k]);
+  return r;
+}
+
 const tekstKoder = new TextEncoder();
 const utf8Bytes = (s: string) => tekstKoder.encode(s).length;
 
@@ -153,6 +184,31 @@ export function Tool() {
   const linjeRef = useRef<HTMLDivElement | null>(null);
   /** Den knap i værktøjslinjen, som Tab lander på (roving tabindex): den sidst fokuserede. */
   const linjeFokus = useRef<HTMLButtonElement | null>(null);
+  const tavleRef = useRef<HTMLElement | null>(null);
+
+  // Hvor de svævende værktøjer (telefon) dækker fladen, så hjælp, kontekstlinje og redigering kan
+  // holde sig fri af dem. Måles igen, når fladen, værktøjerne eller vinduet ændrer størrelse.
+  const [reserve, setReserve] = useState<Reserve>(INGEN_RESERVE);
+  const reserveRef = useRef(reserve);
+  reserveRef.current = reserve;
+  useLayoutEffect(() => {
+    const f = fladeRef.current;
+    const t = tavleRef.current;
+    if (!f || !t) return;
+    const maal = () => {
+      const r = maalReserve(f, t);
+      setReserve((g) => ((Object.keys(r) as (keyof Reserve)[]).every((k) => g[k] === r[k]) ? g : r));
+    };
+    maal();
+    const ro = new ResizeObserver(maal);
+    ro.observe(f);
+    for (const el of t.querySelectorAll('[data-overlay]')) ro.observe(el);
+    addEventListener('resize', maal);
+    return () => {
+      ro.disconnect();
+      removeEventListener('resize', maal);
+    };
+  }, []);
 
   // Roving tabindex: værktøjslinjen er ét Tab-stop. Kun én aktiv knap har tabindex 0 – den sidst
   // fokuserede, ellers det valgte værktøj. Kører efter hver render, så en knap, der bliver inaktiv
@@ -175,7 +231,8 @@ export function Tool() {
     const i = aktive.indexOf(document.activeElement as HTMLButtonElement);
     if (i < 0) return;
     const n = aktive.length;
-    const maal = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    // Op og ned også: på en telefon på langs står værktøjerne lodret.
+    const maal = { ArrowRight: (i + 1) % n, ArrowDown: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
     if (maal === undefined) return;
     e.preventDefault();
     aktive[maal]?.focus();
@@ -307,11 +364,16 @@ export function Tool() {
   }, []);
   const zoomKnap = useCallback((faktor: number) => setKamera((k) => zoomOmkring(k, faktor, fladeMidte())), [fladeMidte]);
   const zoom100 = useCallback(() => setKamera((k) => zoomOmkring(k, 1 / k.zoom, fladeMidte())), [fladeMidte]);
-  /** Viser hele tavlen (tavlensGraenser) midt på fladen; en tom tavle røres ikke. */
+  /** Viser hele tavlen (tavlensGraenser) midt i den del af fladen, som værktøjerne ikke dækker; en tom tavle røres ikke. */
   const zoomTilIndhold = useCallback(() => {
     const g = tavlensGraenser(st.current.elementer);
-    const r = fladeRef.current?.getBoundingClientRect();
-    if (g && r) setKamera(kameraForBoks(g, r.width, r.height));
+    const f = fladeRef.current;
+    if (!g || !f) return;
+    const r = reserveRef.current;
+    const b = Math.max(1, f.clientWidth - r.venstre - r.hoejre);
+    const h = Math.max(1, f.clientHeight - r.top - r.bund);
+    const k = kameraForBoks(g, b, h);
+    setKamera({ zoom: k.zoom, x: k.x - r.venstre / k.zoom, y: k.y - r.top / k.zoom });
   }, []);
 
   const tilSkaerm = useCallback((e: { clientX: number; clientY: number }): Punkt => {
@@ -797,26 +859,27 @@ export function Tool() {
   const forhaandPil = forhaand?.pil ? elementBoks(elementer[forhaand.pil.fra]) : null;
   const cursor = vaerktoej === 'vaelg' ? 'cursor-default' : 'cursor-crosshair';
 
+
   return (
-    <section
-      data-testid="tavle"
-      aria-label={s.tavle}
-      className="relative ml-[calc(50%-min(48vw,40rem))] flex h-[min(85dvh,800px)] w-[min(96vw,80rem)] flex-col gap-2"
-    >
-      {/* På mobil står status, deltagere og deling på én række: status brydes inde i sin pille, og
-          linkfeltet vises først fra sm (Kopiér link-knappen er nok, og feltet kommer frem, hvis kopieringen fejler). */}
-      <div className="flex flex-nowrap items-center gap-2 sm:flex-wrap">
-        <Status status={rum.status} tekst={s.status[rum.status]} />
-        {FLAGS.markoerer && (
-          <span data-testid="deltagere" className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted" title={s.deltagere(rum.antal)}>
-            <IkonPerson />
-            <span aria-hidden="true" className="tabular-nums text-ink">
-              {rum.antal}
+    // Layoutet (fire former efter skærmens størrelse) står i index.css under .tavle.
+    <section ref={tavleRef} data-testid="tavle" aria-label={s.tavle} className="tavle">
+      {/* Status, deltagere og deling på én række: status brydes inde i sin pille, og på telefon er
+          linkfeltet skjult (Kopiér link er nok, og feltet kommer frem, hvis kopieringen fejler).
+          På brede skærme opløses rækken, og værktøjslinjen står mellem de to halvdele. */}
+      <div className="tavle-top" data-overlay="">
+        <div className="tavle-status">
+          <Status status={rum.status} tekst={s.status[rum.status]} />
+          {FLAGS.markoerer && (
+            <span data-testid="deltagere" className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted" title={s.deltagere(rum.antal)}>
+              <IkonPerson />
+              <span aria-hidden="true" className="tabular-nums text-ink">
+                {rum.antal}
+              </span>
+              <span className="sr-only">{s.deltagere(rum.antal)}</span>
             </span>
-            <span className="sr-only">{s.deltagere(rum.antal)}</span>
-          </span>
-        )}
-        <div className="ml-auto flex min-w-0 shrink-0 items-center justify-end gap-2 sm:flex-1 sm:shrink sm:flex-wrap">
+          )}
+        </div>
+        <div className="tavle-del">
           {!rum.id ? (
             <button
               type="button"
@@ -832,13 +895,15 @@ export function Tool() {
               <label htmlFor={`${uid}-link`} className="sr-only">
                 {s.link}
               </label>
+              {/* 16 px på touch, så iOS ikke zoomer ind, når feltet får fokus. */}
               <input
                 id={`${uid}-link`}
                 data-testid="tavle-link"
+                data-vis={visLink ? 'true' : 'false'}
                 readOnly
                 value={rum.link ?? ''}
                 onFocus={(e) => e.currentTarget.select()}
-                className={`${visLink ? 'block' : 'hidden'} min-h-11 min-w-0 max-w-[28rem] flex-1 rounded-md border border-line bg-field px-3 text-sm text-ink sm:block`}
+                className="tavle-link-felt min-h-11 rounded-md border border-line bg-field px-3 text-sm text-ink beroering:text-base"
               />
               <button
                 type="button"
@@ -864,26 +929,29 @@ export function Tool() {
           )}
         </div>
       </div>
-      {deler === 'fejl' && !rum.id && (
-        <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
-          {s.delFejl}
-        </p>
-      )}
-      {fuld && (
-        <p role="alert" data-testid="tavle-fuld" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
-          {s.fuld}
-        </p>
-      )}
-      {eksportFejl && (
-        <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
-          {s.eksportFejl}
-        </p>
-      )}
+      {/* Beskeder får deres egen række; uden beskeder fylder den intet (:empty). */}
+      <div className="tavle-besked">
+        {deler === 'fejl' && !rum.id && (
+          <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+            {s.delFejl}
+          </p>
+        )}
+        {fuld && (
+          <p role="alert" data-testid="tavle-fuld" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+            {s.fuld}
+          </p>
+        )}
+        {eksportFejl && (
+          <p role="alert" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink">
+            {s.eksportFejl}
+          </p>
+        )}
+      </div>
 
-      {/* Grupperne brydes som helhed, så værktøjslinjen fylder to rækker på en mobil (390 px) og én på desktop. */}
+      {/* Grupperne brydes som helhed. På telefon svæver de over fladen (se .tavle-linje i index.css). */}
       {/* Ét Tab-stop; piletaster, Home og End flytter mellem knapperne (WAI-ARIA toolbar). */}
-      <div ref={linjeRef} role="toolbar" aria-label={s.vaerktoejer} onKeyDown={linjeTast} onFocus={linjeFokuseret} className="flex flex-wrap items-center gap-2">
-        <Gruppe>
+      <div ref={linjeRef} role="toolbar" aria-label={s.vaerktoejer} onKeyDown={linjeTast} onFocus={linjeFokuseret} className="tavle-linje">
+        <Gruppe navn="vaerktoej">
           <Knap id="vaerktoej-vaelg" label={s.vaelg} aktiv={vaerktoej === 'vaelg'} onClick={() => vaelgVaerktoej('vaelg')}>
             <IkonVaelg />
           </Knap>
@@ -904,8 +972,8 @@ export function Tool() {
             </Knap>
           )}
         </Gruppe>
-        {/* Slet og historik i én bakke: så fylder linjen stadig kun to rækker på 390 px. */}
-        <Gruppe>
+        {/* Slet og historik i én bakke. */}
+        <Gruppe navn="historik">
           <Knap id="slet" label={s.slet} disabled={!valgtEl} onClick={() => valgt && sletElement(valgt)}>
             <IkonSlet />
           </Knap>
@@ -920,7 +988,7 @@ export function Tool() {
             </>
           )}
         </Gruppe>
-        <Gruppe>
+        <Gruppe navn="zoom">
           <Knap id="zoom-ud" label={s.zoomUd} onClick={() => zoomKnap(1 / ZOOM_TRIN)}>
             <IkonMinus />
           </Knap>
@@ -930,7 +998,7 @@ export function Tool() {
             onClick={zoom100}
             title={s.nulstilZoom}
             aria-label={`${s.zoom} ${Math.round(kamera.zoom * 100)} %. ${s.nulstilZoom}`}
-            className="min-h-11 min-w-16 rounded-[10px] px-1 text-sm font-medium tabular-nums text-ink transition-colors hover:bg-paper focus-visible:outline-offset-[-3px]"
+            className="tavle-zoomtal min-h-11 rounded-[10px] px-1 text-sm font-medium tabular-nums text-ink transition-colors hover:bg-paper focus-visible:outline-offset-[-3px]"
           >
             {Math.round(kamera.zoom * 100)} %
           </button>
@@ -941,7 +1009,7 @@ export function Tool() {
             <IkonTilpas />
           </Knap>
         </Gruppe>
-        <Gruppe>
+        <Gruppe navn="eksport">
           <Knap id="hent-png" label={s.hentPng} onClick={() => void eksporter('png')}>
             <IkonHent tekst="PNG" />
           </Knap>
@@ -966,7 +1034,8 @@ export function Tool() {
         // Mistes pointer-capture (fx ved skift af vindue), afsluttes gestussen, så den ikke hænger.
         onLostPointerCapture={(e) => paaOp(e, true)}
         onContextMenu={(e) => e.preventDefault()}
-        className={`relative min-h-[400px] flex-1 touch-none select-none overflow-hidden rounded-lg border border-line ${cursor}`}
+        // isolate: fladens egne lag (sedler, hjælp, kontekstlinje) bliver under de svævende værktøjer.
+        className={`tavle-flade relative isolate touch-none select-none overflow-hidden rounded-lg border border-line ${cursor}`}
         style={{
           backgroundColor: FLADE,
           backgroundImage: 'radial-gradient(circle, rgba(100,116,139,0.28) 1px, transparent 1.2px)',
@@ -1115,7 +1184,11 @@ export function Tool() {
             (pointer-events: none), så fladen under den virker som ellers, og den forsvinder med det
             første element eller så snart et andet værktøj vælges. */}
         {tom && vaerktoej === 'vaelg' && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center p-4">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1] flex items-center justify-center p-4"
+            style={{ paddingTop: reserve.top + 12, paddingBottom: reserve.bund + 12, paddingLeft: reserve.venstre + 12, paddingRight: reserve.hoejre + 12 }}
+          >
             <div className="tavle-tom w-[min(22rem,100%)] -rotate-[0.6deg] rounded-sm border-2 border-dashed border-[#c9a227] bg-[#fef9e3]/85 px-5 py-4 text-[#1e293b]">
               <p className="text-lg font-semibold">{s.tomTitel}</p>
               <ul className="mt-2 space-y-2 text-[0.9375rem] leading-snug">
@@ -1128,14 +1201,14 @@ export function Tool() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-3 text-sm text-[#475569] [@media(pointer:coarse)]:hidden">{s.tomFlytMus}</p>
-              <p className="mt-3 hidden text-sm text-[#475569] [@media(pointer:coarse)]:block">{s.tomFlytTouch}</p>
+              <p className="mt-3 text-sm text-[#475569] beroering:hidden">{s.tomFlytMus}</p>
+              <p className="mt-3 hidden text-sm text-[#475569] beroering:block">{s.tomFlytTouch}</p>
             </div>
           </div>
         )}
 
-        {/* Hvad det valgte værktøj gør, nederst på fladen (uden at fange klik). */}
-        <div aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
+        {/* Hvad det valgte værktøj gør, nederst på fladen over de svævende værktøjer (uden at fange klik). */}
+        <div aria-live="polite" className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3" style={{ bottom: reserve.bund + 12 }}>
           {vaerktoej !== 'vaelg' && !redigering && (
             <p key={vaerktoej} className="tavle-hint max-w-full rounded-full bg-[#1e293b] px-4 py-2 text-center text-sm font-medium text-white shadow-md">
               {s.vaerktoejHjaelp[vaerktoej]}
@@ -1143,9 +1216,13 @@ export function Tool() {
           )}
         </div>
 
-        {/* Kontekstlinje oven på fladens øverste kant: farver for pen eller valgt seddel. */}
+        {/* Kontekstlinje i fladens øverste venstre hjørne, fri af de svævende værktøjer: farver for pen eller valgt seddel. */}
         {((vaerktoej === 'pen' && FLAGS.pen) || valgtEl?.type === 'seddel') && (
-          <div data-kontrol="" className="absolute left-2 top-2 z-10 flex flex-wrap gap-1 rounded-xl [&_:focus-visible]:outline-[#1e293b] [&_:focus-visible]:outline-offset-[-3px] border border-[#cbd5e1] bg-white/95 p-0.5 shadow-md">
+          <div
+            data-kontrol=""
+            className="absolute z-10 flex flex-wrap justify-center gap-1 rounded-xl [&_:focus-visible]:outline-[#1e293b] [&_:focus-visible]:outline-offset-[-3px] border border-[#cbd5e1] bg-white/95 p-0.5 shadow-md"
+            style={{ top: reserve.top + 8, left: reserve.venstre + 8 }}
+          >
             {vaerktoej === 'pen' && FLAGS.pen ? (
               <>
                 <div role="group" aria-label={s.penFarve} className="flex gap-1">
@@ -1214,8 +1291,12 @@ function Status({ status, tekst }: { status: RumStatus; tekst: string }) {
 }
 
 /** En bakke med knapper, der hører sammen (værktøjer, slet, historik, zoom, eksport). */
-function Gruppe({ children }: { children: ReactNode }) {
-  return <div className="flex items-center rounded-xl border border-line bg-surface p-0.5">{children}</div>;
+function Gruppe({ navn, children }: { navn: 'vaerktoej' | 'historik' | 'zoom' | 'eksport'; children: ReactNode }) {
+  return (
+    <div data-overlay="" className={`tavle-gruppe tavle-gruppe-${navn} rounded-xl border border-line bg-surface p-0.5`}>
+      {children}
+    </div>
+  );
 }
 
 function Knap(props: { id: string; label: string; aktiv?: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
