@@ -2,6 +2,12 @@
 
 Formatet følger [Keep a Changelog](https://keepachangelog.com/da/1.1.0/).
 
+## [Ikke udgivet]
+
+### Rettet
+
+- Accepttesten "T0-4: panorering flytter indholdet dx, dy pixels uden grænse" forventede det forkerte fortegn efter 1.000 panoreringer med (-5000, 5000). SPEC.md 2.2 siger, at `panorer(k, dx, dy)` flytter indholdet dx, dy skærm-pixels, og testens egen første del kræver det samme (+30/-70 giver +30/-70). Den forventede værdi er nu `-5 000 000` i x og `+5 000 000` i y. Kun fortegnet i testen er rettet; `panorer` er uændret.
+
 ## [0.1.0] – 2026-12-03
 
 ### Tilføjet

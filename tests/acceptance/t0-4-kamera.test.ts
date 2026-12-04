@@ -34,7 +34,7 @@ describe('T0-4 uendelig flade med panorering og zoom', () => {
     naer(verdenTilSkaerm(k, p), { x: foer.x + 30, y: foer.y - 70 });
     for (let i = 0; i < 1000; i++) k = panorer(k, -5000, 5000);
     expect(Number.isFinite(k.x) && Number.isFinite(k.y)).toBe(true);
-    naer(verdenTilSkaerm(k, p), { x: foer.x + 30 + 5_000_000, y: foer.y - 70 - 5_000_000 }, 1e-3);
+    naer(verdenTilSkaerm(k, p), { x: foer.x + 30 - 5_000_000, y: foer.y - 70 + 5_000_000 }, 1e-3);
   });
 
   test('T0-4: zoom omkring markøren holder punktet under markøren stille', () => {
